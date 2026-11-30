@@ -43,10 +43,20 @@
   "sky130-local-comparator-layout"
  ],
  "exam": [
-  "sky130-internet-ajc-schmitt-layout",
   "sky130-adb-beta-multiplier-reference-pvt-mc-layout",
-  "sky130-local-two-stage-ota-layout",
-  "sky130-adb-current-starved-ring-vco-pvt-layout"
+  "sky130-adb-current-starved-ring-vco-pvt-layout",
+  "sky130-adb-fct-residue-amplifier-900msps-layout",
+  "sky130-adb-folded-cascode-ota-gain130-pm60-noise50uv-pvt-layout",
+  "sky130-adb-programmable-icc-iptat-current-mirror-pvt-layout",
+  "sky130-adb-regulated-charge-pump-10mhz-pvt-layout",
+  "sky130-adb-transistor-divide-by-2-layout",
+  "sky130-adb-two-stage-miller-opamp-gain60-ugb200-pm60-noise50uv-pvt-layout",
+  "sky130-adb-two-stage-miller-opamp-gain70-ugb20-pm60-noise50uv-pvt-layout",
+  "sky130-adb-unregulated-charge-pump-10mhz-pvt-layout",
+  "sky130-internet-ajc-rc-osc-layout",
+  "sky130-internet-ajc-schmitt-layout",
+  "sky130-local-fc-ota-layout",
+  "sky130-local-two-stage-ota-layout"
  ],
  "exam_candidates": [
   "sky130-adb-beta-multiplier-reference-pvt-mc-layout",
@@ -88,7 +98,9 @@
  },
  "developer": {
   "memory": "16g",
-  "cpus": 4
+  "cpus": 4,
+  "effort": "max",
+  "max_output_tokens": 128000
  },
  "site": {
   "agent_image": "ssap-alw-agent:2.1.302",

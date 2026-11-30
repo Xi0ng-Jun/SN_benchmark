@@ -104,6 +104,23 @@ def test_prepared_directory_loads(alw):
     assert s.models["solver"] == s.models["developer"] == "m-solver"
 
 
+def test_developer_launch_settings_and_formal_split(alw, tmp_path):
+    cfg = json.loads((alw / "scenario.json").read_text())
+    facts = json.loads((alw / "facts.json").read_text())
+    assert cfg["split"]["exam"] == facts["exam_candidates"]
+    assert len(set(cfg["split"]["exam"])) == 14 and cfg["exam"]["repeats"] == 1
+    assert cfg["solver_settings"] == {"reasoning_effort": "max"}
+    assert all(cfg["limits"][key] is None for key in ("dev_seconds", "run_budget", "dev_budget"))
+    stub = _exe(tmp_path / "claude", '#!/bin/sh\nprintf "%s\\n" "$CLAUDE_CODE_MAX_OUTPUT_TOKENS" "$@"\n')
+    work = tmp_path / "work"
+    cmd = list(cfg["developer"]["command"])
+    cmd[-1] = cmd[-1].replace("/opt/claude-code/bin/claude", str(stub))
+    subprocess.run(cmd, env=dict(os.environ, HB_WORKSPACE=str(work), HB_BRIEF=os.devnull,
+                                 HB_MODEL="m-solver"), check=True)
+    args = next((work / "sessions").glob("*.jsonl")).read_text().splitlines()
+    assert args[0] == "128000" and args[args.index("--effort") + 1] == "max"
+
+
 def run_env(alw, tmp_path, name="out", **extra):
     facts = json.loads((alw / "facts.json").read_text())
     out = tmp_path / name

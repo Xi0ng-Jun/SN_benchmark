@@ -30,6 +30,7 @@ mkdir -p "$HB_WORKSPACE/.home" "$HB_WORKSPACE/sessions" || exit 1
 export HOME="$HB_WORKSPACE/.home" CLAUDE_CONFIG_DIR="$HB_WORKSPACE/.home/.claude"
 export ANTHROPIC_BASE_URL="$HB_MODEL_URL" ANTHROPIC_API_KEY="$HB_MODEL_KEY"
 for v in %(slots)s; do export "$v=$HB_MODEL"; done
+%(output_env)s
 export DISABLE_NON_ESSENTIAL_MODEL_CALLS=1 CLAUDE_CODE_TWO_STAGE_CLASSIFIER=false
 export API_TIMEOUT_MS=3000000 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
@@ -101,6 +102,10 @@ def main() -> int:
     dev = dict(facts.get("developer") or {})
     extra = f"--effort {dev.pop('effort')}" if dev.get("effort") else ""
     dev.pop("effort", None)
+    cap = dev.pop("max_output_tokens", None)
+    if cap is not None and (type(cap) is not int or cap <= 0):
+        ap.error("developer.max_output_tokens must be a positive integer")
+    output_env = "" if cap is None else f"export CLAUDE_CODE_MAX_OUTPUT_TOKENS={cap}"
     scenario = {
         "tasks": [{"id": t, "group": facts["groups"][t], "files": f"tasks/{t}"}
                   for t in facts["practice"]]
@@ -115,7 +120,7 @@ def main() -> int:
                    "upstream_url": a.upstream_url, "upstream_key_env": a.upstream_key_env,
                    "listen_host": "0.0.0.0", "url_host": "host.docker.internal"},
         "developer": {"command": ["sh", "-c", DEVELOPER % {"slots": SLOTS, "tools": TOOLS,
-                                                           "extra": extra}],
+                                                           "extra": extra, "output_env": output_env}],
                       "image": site["agent_image"],
                       "python": a.developer_python or find_python(site["agent_image"]), **dev},
         "solver_settings": facts.get("solver_settings") or {},

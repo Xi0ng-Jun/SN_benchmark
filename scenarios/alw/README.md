@@ -17,6 +17,11 @@ AnalogLayoutWorld as a scenario for `harness_builder` (interface: `docs/scenario
 Needs on the machine: the benchmark checkout, Docker, `harbor`, `alw`, the agent image
 named in `facts.json`.
 
+In `facts.json`, `developer.effort` and the optional positive integer `developer.max_output_tokens`
+configure the developer's Claude Code invocation (`--effort` and `CLAUDE_CODE_MAX_OUTPUT_TOKENS`).
+The latter requests a per-response limit, not a total session budget or a guarantee that the upstream
+service accepts that many tokens. Neither option changes `solver_settings`.
+
 ## What the developer sees
 
 Initialize a **new** external state after finalizing the split and settings and running `prepare.py` without `--with-tests`:
