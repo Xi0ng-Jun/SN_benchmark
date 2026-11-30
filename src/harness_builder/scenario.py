@@ -115,10 +115,14 @@ class Scenario:
         return _harness_at(self.exam_settings["compare"][name], f"exam: compare: {name}")
 
     def score(self, task: str, product: Path, out: Path, logs: Path, *,
-              timeout: float | None = None) -> CommandResult:
-        """Apply the official scoring to ``product``; its raw output goes to ``out``."""
+              timeout: float | None = None, private_out: Path | None = None) -> CommandResult:
+        """Score the product. An optional unmounted path can hold private verifier work files."""
         env = {"HB_TASK": self._task(task), "HB_PRODUCT": str(_existing_dir(product)),
                "HB_OUT": str(_mkdir(out))}
+        if private_out is not None:
+            # The path belongs to the outside program, not the product being scored.
+            private_out.mkdir(mode=0o700, parents=True, exist_ok=False)
+            env["HB_PRIVATE_SCORE"] = str(private_out.resolve())
         return self._call("score", [], logs, timeout, env)
 
     def enter(self, task: str, command: list[str], work: Path, logs: Path, *,

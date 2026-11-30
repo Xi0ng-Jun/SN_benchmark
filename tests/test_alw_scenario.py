@@ -39,6 +39,10 @@ import json, os, sys
 a = sys.argv[1:]
 out = a[a.index("--out") + 1]; sub = a[a.index("--submission") + 1]
 d = os.path.join(out, "verifier", "evaluation"); os.makedirs(d)
+work = os.path.join(d, "postsim", "work")
+os.makedirs(work)
+open(os.path.join(work, "deck.spi"), "w").write("PRIVATE-TESTBENCH")
+print("PRIVATE-VERIFIER-LOG")
 have = os.path.isfile(os.path.join(sub, "layout.gds"))
 json.dump({"score": 0.1 if have else 0.0, "score_valid": True,
            "status": "evaluated" if have else "missing_submission", "argv": a}, open(os.path.join(d, "metrics.json"), "w"))
@@ -186,6 +190,26 @@ def test_score_and_invalid(alw, tmp_path):
     p = command(alw, "score", {"HB_TASK": env["HB_TASK"], "HB_PRODUCT": str(empty),
                                "HB_OUT": str(tmp_path / "s2")})
     assert p.returncode == 0 and s.score_value(tmp_path / "s2") == 0.0
+
+
+def test_private_verifier_keeps_work_and_logs_off_developer_mount(alw, tmp_path):
+    product, public, audit = [tmp_path / n for n in ('product', 'public', 'audit')]
+    for p in (product, public, audit):
+        p.mkdir()
+    task = sc.load(alw).practice[0]
+    env = dict(HB_TASK=task, HB_PRODUCT=str(product), HB_OUT=str(public),
+               HB_PRIVATE_SCORE=str(audit))
+    result = command(alw, 'score', env)
+    assert result.returncode == 0, result.stderr
+    assert 'PRIVATE-' not in result.stderr + result.stdout
+    assert 'PRIVATE-VERIFIER-LOG' in (audit / 'alw.log').read_text()
+    metrics = Path('verify/verifier/evaluation/metrics.json')
+    assert (public / metrics).read_bytes() == (audit / metrics).read_bytes()
+    assert [p.relative_to(public) for p in public.rglob('*') if p.is_file()] == [metrics]
+    assert (audit / metrics.parent / 'postsim/work/deck.spi').read_text() == 'PRIVATE-TESTBENCH'
+    (product / 'submission').symlink_to(audit)
+    bad = command(alw, 'score', env)
+    assert bad.returncode != 0 and 'symbolic link' in bad.stderr
 
 
 def test_launcher_applies_fixed_settings():

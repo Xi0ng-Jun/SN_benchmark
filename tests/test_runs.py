@@ -113,6 +113,20 @@ def test_all_practice_tasks_run_and_are_recorded(state, make_harness):
     assert state.ledger.verify() == []
 
 
+def test_private_scoring_work_is_separate_for_run_and_rescore(state, stub_dir):
+    with (stub_dir / 'score.py').open('a') as f:
+        f.write('\nwith open(os.path.join(os.environ["HB_PRIVATE_SCORE"], "bench"), "x") as f:\n'
+                '    f.write("verifier scratch")\n')
+    runner = dev_runner(state)
+    run = runner.run('p1', 'v0')
+    score = runner.score('p1', runner.run_dir(run['run']) / 'out')
+    assert run['score_result']['exit_code'] == score['score_result']['exit_code'] == 0
+    for parent, name in [('runs', run['run']), ('scores', score['score'])]:
+        p = state.root / 'private-scoring' / 'dev' / parent / name / 'bench'
+        assert p.read_text() == 'verifier scratch'
+    assert not list(runner.dir.rglob('bench'))
+
+
 def test_initial_harness_runs_as_v0(state):
     runner = dev_runner(state)
     r = runner.run("p1", "v0")

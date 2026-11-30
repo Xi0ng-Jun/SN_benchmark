@@ -68,6 +68,10 @@ class Runner:
         self.gateway = gateway
         self.pool = pool or area
 
+    def _private_score(self, d: Path) -> Path:
+        # Outside all mounted record directories (including development/trial).
+        return self.state.root / 'private-scoring' / d.relative_to(self.state.root)
+
     def run_dir(self, run_id: str) -> Path:
         return self.dir / "runs" / run_id
 
@@ -134,7 +138,7 @@ class Runner:
                     usage = self.gateway.close(key)
                     (d / "usage.json").write_text(json.dumps(usage, indent=1))
             score = self.scenario.score(task, d / "out", d / "score", d,
-                                        timeout=limits["score_seconds"])
+                                        timeout=limits["score_seconds"], private_out=self._private_score(d))
             invalid = self._invalid(task, d)
         except BaseException as e:
             make_read_only(d)
@@ -160,7 +164,8 @@ class Runner:
         self.ledger.append("score_started", **base)
         try:
             r = self.scenario.score(task, d / "product", d / "score", d,
-                                    timeout=self.scenario.limits["score_seconds"])
+                                    timeout=self.scenario.limits["score_seconds"],
+                                    private_out=self._private_score(d))
         except BaseException as e:
             make_read_only(d)
             self.ledger.append("score_aborted", **base, error=repr(e))
