@@ -100,6 +100,7 @@ def _exam(sitting: dict, run_entries: dict) -> dict:
     scores: dict = {}
     costs = {o["name"]: {"seconds": 0.0, **dict.fromkeys(COUNTERS, 0), "runs": 0}
              for o in start["objects"]}
+    sent: dict = {o["name"]: {} for o in start["objects"]}  # parameter group -> requests
     for slot in exam.slots(start):
         repeat, task, name = slot
         rows = []
@@ -118,6 +119,9 @@ def _exam(sitting: dict, run_entries: dict) -> dict:
             cost["seconds"] = round(cost["seconds"] + (seconds or 0), 3)
             for k in COUNTERS:
                 cost[k] += usage.get(k, 0)
+            for g in usage.get("request_params", []):
+                key = json.dumps(g["params"], sort_keys=True)
+                sent[name][key] = sent[name].get(key, 0) + g["requests"]
         last = rows[-1]["outcome"] if rows else None
         counts = (rows[-1]["score"] if last == "scored"
                   else failure_score if last == "no_score" else None)
@@ -132,7 +136,13 @@ def _exam(sitting: dict, run_entries: dict) -> dict:
             "results": end["data"]["results"] if end else None,
             "results_record": end["seq"] if end else None,
             "changed_since_start": end["data"]["changed_since_start"] if end else None,
-            "costs": costs}
+            "costs": costs,
+            # what the runs of each object asked the model for besides the conversation
+            # (params null: further groups counted together by the model exit)
+            "request_params": {name: [{"params": json.loads(k), "requests": n}
+                                      for k, n in sorted(groups.items(),
+                                                         key=lambda kv: (-kv[1], kv[0]))]
+                               for name, groups in sent.items()}}
 
 
 def build(state: State) -> dict:
@@ -239,6 +249,16 @@ def render(r: dict) -> str:
                                    f", {a['run']}{_refs(a['record'])}")
                     if not rep["attempts"]:
                         out.append(f"- {name} / {task} / repeat {rep['repeat']}: not run")
+        out += ["", "Request parameters the runs sent to the model (every field of a "
+                "request except the conversation; requests that were refused are not counted):",
+                ""]
+        for name, groups in x.get("request_params", {}).items():
+            if not groups:
+                out.append(f"- {name}: no request reached the model")
+            for g in groups:
+                what = ("other parameters" if g["params"] is None
+                        else json.dumps(g["params"], sort_keys=True))
+                out.append(f"- {name}: {g['requests']} request(s) with {what}")
         out.append("")
         if x["results"] is None:
             out += ["Not finished; no aggregate.", ""]

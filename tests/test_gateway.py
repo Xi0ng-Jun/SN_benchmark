@@ -17,10 +17,10 @@ TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tok
 
 
 def call(gw, key, model="stub-solver", path="/v1/messages", stream=False, method="POST",
-         auth="x-api-key", raw_body=None):
+         auth="x-api-key", raw_body=None, extra_headers=None):
     u = urllib.parse.urlsplit(gw.url)
     conn = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
-    headers = {"content-type": "application/json"}
+    headers = {"content-type": "application/json", **(extra_headers or {})}
     if auth == "x-api-key":
         headers["x-api-key"] = key
     else:
@@ -99,6 +99,54 @@ def test_response_model_is_recorded(make_gateway, stub_model):
     key = gw.issue("run-1", "dev", "stub-solver")
     call(gw, key)
     assert usage_of(gw, key)["response_models"] == ["something-else"]
+
+
+# --- what a request asks for ---------------------------------------------------------------
+
+def test_request_parameters_are_recorded_and_not_changed(make_gateway, stub_model, tmp_path):
+    gw = make_gateway()
+    key = gw.issue("run-1", "dev", "stub-solver")
+
+    def post(headers=None, **fields):
+        body = {"model": "stub-solver", "system": "be brief", "tools": [{"name": "t"}],
+                "messages": [{"role": "user", "content": "x"}], **fields}
+        return call(gw, key, raw_body=json.dumps(body), extra_headers=headers)[0]
+
+    thinking = {"type": "enabled", "budget_tokens": 1000}
+    for _ in range(2):
+        assert post(max_tokens=64000, thinking=thinking) == 200
+    assert post(max_tokens=16, headers={"anthropic-beta": "some-beta"}) == 200
+    assert post(max_tokens=16, stop_sequences=["x" * 1000]) == 200
+    assert call(gw, key, model="bigger-model")[0] == 403  # refused: logged, not counted
+    assert stub_model.received[0]["body"]["thinking"] == thinking  # passed on as it came
+    assert stub_model.received[0]["body"]["system"] == "be brief"
+
+    groups = usage_of(gw, key)["request_params"]
+    assert groups[0] == {"requests": 2, "params": {
+        "max_tokens": 64000, "model": "stub-solver", "thinking": thinking}}
+    long_value = len(json.dumps(["x" * 1000]))
+    assert sorted(json.dumps(g, sort_keys=True) for g in groups[1:]) == sorted(
+        json.dumps(g, sort_keys=True) for g in (
+            {"requests": 1, "params": {"max_tokens": 16, "model": "stub-solver",
+                                       "anthropic-beta (header)": "some-beta"}},
+            {"requests": 1, "params": {"max_tokens": 16, "model": "stub-solver",
+                                       "stop_sequences": {"omitted_chars": long_value}}}))
+    lines = [json.loads(l) for l in (tmp_path / "requests.jsonl").read_text().splitlines()]
+    assert [l["params"].get("max_tokens") for l in lines] == [64000, 64000, 16, 16, None]
+    assert lines[-1]["params"]["model"] == "bigger-model" and "refused" in lines[-1]
+    assert all("request_params" not in l and "messages" not in l["params"] for l in lines)
+    assert gw.pool_usage("dev")["request_params"] == groups
+
+
+def test_many_different_parameter_groups_are_counted_together(make_gateway):
+    gw = make_gateway()
+    key = gw.issue("run-1", "dev", "stub-solver")
+    for n in range(40):
+        body = {"model": "stub-solver", "max_tokens": n + 1, "messages": []}
+        assert call(gw, key, raw_body=json.dumps(body))[0] == 200
+    groups = usage_of(gw, key)["request_params"]
+    assert len(groups) == 33 and sum(g["requests"] for g in groups) == 40
+    assert groups[0] == {"params": None, "requests": 8}
 
 
 # --- refusals ------------------------------------------------------------------------------

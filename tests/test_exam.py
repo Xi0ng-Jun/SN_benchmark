@@ -107,7 +107,14 @@ def test_delivered_harness_also_sits_without_the_model(ready, edit_config):
             assert rec["version"] == delivered["version"] and r["outcome"] == "scored"
     assert {k: (v["aggregate"], v["counted"]) for k, v in done["results"].items()} == {
         "delivered": (1.0, 6), "delivered-without-model": (0.0, 6), "general": (0.0, 6)}
-    text = report.render(report.build(state))
+    built = report.build(state)
+    sent = built["exams"][0]["request_params"]
+    assert sent["delivered"] == [{"requests": 6, "params": {"max_tokens": 16,
+                                                             "model": "stub-solver"}}]
+    assert sent["delivered-without-model"] == [] and sent["general"] == []
+    text = report.render(built)
+    assert '- delivered: 6 request(s) with {"max_tokens": 16, "model": "stub-solver"}' in text
+    assert "- delivered-without-model: no request reached the model" in text
     assert (f"- delivered-without-model: harness {delivered['version']}, hash "
             f"{delivered['hash']}; every model call refused") in text
     assert "- delivered-without-model: 0.0 over 6 runs" in text

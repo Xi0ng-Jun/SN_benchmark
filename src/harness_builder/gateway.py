@@ -12,6 +12,12 @@ streamed or not. A request is accounted before the client can see the end of its
 response (non-streamed bodies are received in full first; streams are accounted
 before their final terminator), so a client that waits for each reply never gets
 past a cap. No retries, no caching. One line per request goes to the request log.
+
+What each request asks for besides the conversation (``request_params``: output
+limit, thinking, and so on) is recorded in that line, and each credential's usage
+says which groups of parameters it sent and how often. This is how one can see
+whether the researcher's fixed solver settings reached the model. Nothing in a
+request is changed or refused because of them.
 """
 from __future__ import annotations
 
@@ -36,6 +42,16 @@ CAP_KEYS = ("requests", *TOKEN_COUNTERS, "total_tokens")
 # Implementation detail: how long closing a key waits for its requests still in flight.
 CLOSE_WAIT_SECONDS = 30
 
+# The parameters of a request are every top-level field of its JSON body except the
+# conversation itself, plus the anthropic-beta header. They are recorded, never changed.
+PARAM_SKIP = ("messages", "system", "tools")
+BETA_HEADER = "anthropic-beta"
+# Implementation details: a longer value is recorded by its length only; one credential
+# keeps at most this many distinct groups of parameters, further ones are counted together.
+PARAM_MAX_CHARS = 400
+PARAM_MAX_GROUPS = 32
+OTHER_PARAMS = "other"
+
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
               "trailers", "transfer-encoding", "upgrade", "host", "content-length",
               "x-api-key", "authorization", "accept-encoding"}
@@ -57,6 +73,7 @@ class Usage:
     response_models: set = field(default_factory=set)
     wait_seconds: float = 0.0
     seconds: float = 0.0
+    request_params: dict = field(default_factory=dict)  # JSON text of a group -> requests
 
     def value(self, key: str) -> int:
         if key == "total_tokens":
@@ -71,13 +88,37 @@ class Usage:
         self.response_models |= other.response_models
         self.wait_seconds += other.wait_seconds
         self.seconds += other.seconds
+        for k, n in other.request_params.items():
+            if k not in self.request_params and len(self.request_params) >= PARAM_MAX_GROUPS:
+                k = OTHER_PARAMS
+            self.request_params[k] = self.request_params.get(k, 0) + n
 
     def to_dict(self) -> dict:
         return {"requests": self.requests, **{k: getattr(self, k) for k in TOKEN_COUNTERS},
                 "total_tokens": self.value("total_tokens"),
                 "upstream_errors": self.upstream_errors, "refused": dict(self.refused),
                 "response_models": sorted(self.response_models),
-                "wait_seconds": round(self.wait_seconds, 3), "seconds": round(self.seconds, 3)}
+                "wait_seconds": round(self.wait_seconds, 3), "seconds": round(self.seconds, 3),
+                "request_params": [
+                    {"params": None if k == OTHER_PARAMS else json.loads(k), "requests": n}
+                    for k, n in sorted(self.request_params.items(),
+                                       key=lambda kv: (-kv[1], kv[0]))]}
+
+
+def request_params(req, headers) -> dict | None:
+    """What one model request asks for besides the conversation; None if it is not JSON."""
+    if not isinstance(req, dict):
+        return None
+    out = {}
+    for k in sorted(req):
+        if k in PARAM_SKIP:
+            continue
+        text = json.dumps(req[k], sort_keys=True)
+        out[k] = req[k] if len(text) <= PARAM_MAX_CHARS else {"omitted_chars": len(text)}
+    beta = headers.get(BETA_HEADER)
+    if beta:
+        out[f"{BETA_HEADER} (header)"] = beta[:PARAM_MAX_CHARS]
+    return out
 
 
 def exceeded(usage: Usage, caps: dict | None) -> list[str]:
@@ -152,6 +193,8 @@ class Gateway:
                 continue
             u = Usage(requests=e.get("requests", 0), upstream_errors=e.get("upstream_errors", 0),
                       **{k: e.get(k, 0) for k in TOKEN_COUNTERS})
+            if u.requests and isinstance(e.get("params"), dict):
+                u.request_params = {json.dumps(e["params"], sort_keys=True): u.requests}
             self._pools.setdefault(e["pool"], Usage()).add(u)
 
     @classmethod
@@ -255,10 +298,11 @@ class Gateway:
             return exceeded(self._pools.get(pool, Usage()), self._pool_caps.get(pool))
 
     # -- used by the request handler -------------------------------------------------------
-    def _admit(self, token: str | None, body: bytes, method: str):
+    def _admit(self, token: str | None, req, method: str):
         """(credential, None) if the request may go upstream, else (credential|None, refusal).
 
-        A refusal is (http status, error type, message, reason counted in usage).
+        ``req`` is the request body read as JSON (None if it is not JSON). A refusal is
+        (http status, error type, message, reason counted in usage).
         """
         with self._lock:
             c = self._creds.get(token or "")
@@ -267,10 +311,6 @@ class Gateway:
             c.inflight += 1  # until _account
             self._inflight += 1
             if method != "GET":
-                try:
-                    req = json.loads(body or b"null")
-                except ValueError:
-                    req = None
                 model = req.get("model") if isinstance(req, dict) else None
                 if model != c.model:
                     return c, (403, "permission_error",
@@ -414,9 +454,18 @@ class _Handler(BaseHTTPRequestHandler):
         gw = self.gateway
         t0 = time.monotonic()
         body = self._read_body()
-        c, refusal = gw._admit(self._token(), body, self.command)
+        req = None
+        if self.command != "GET":
+            try:
+                req = json.loads(body or b"null")
+            except ValueError:
+                req = None
+        params = request_params(req, self.headers)
+        c, refusal = gw._admit(self._token(), req, self.command)
         entry = {"time": now(), "owner": c.owner if c else None,
                  "pool": c.pool if c else None, "method": self.command, "path": self.path}
+        if params is not None:
+            entry["params"] = params
         u = Usage()
         settled = []
 
@@ -428,7 +477,8 @@ class _Handler(BaseHTTPRequestHandler):
             u.seconds = time.monotonic() - t0
             entry["status"] = status
             if refusal is None:
-                entry.update({k: v for k, v in u.to_dict().items() if k != "refused"})
+                entry.update({k: v for k, v in u.to_dict().items()
+                              if k not in ("refused", "request_params")})
             gw._account(c, u, reason, entry)
 
         try:
@@ -439,6 +489,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._reply(status, kind, message)
                 return
             u.requests = 1
+            if params is not None:  # only requests that go upstream are counted here
+                u.request_params = {json.dumps(params, sort_keys=True): 1}
             self._forward(body, u, settle)
         finally:
             settle(0)  # only if something above failed before settling
