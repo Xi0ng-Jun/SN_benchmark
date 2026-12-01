@@ -123,8 +123,8 @@ class Runner:
                                    reason=reason)
                 raise RunRefused(reason)
         d = self._new_dir("runs", "r")
-        base = {"area": self.area, "run": d.name, "task": task, "version": version,
-                "harness_hash": meta["hash"], "run_seconds": run_seconds,
+        base = {"area": self.area, "pool": self.pool, "run": d.name, "task": task,
+                "version": version, "harness_hash": meta["hash"], "run_seconds": run_seconds,
                 "solver_settings": dict(self.scenario.solver_settings),
                 "model_allowed": model}
         self.ledger.append("run_started", **base)

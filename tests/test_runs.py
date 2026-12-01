@@ -10,7 +10,7 @@ from harness_builder.runs import Runner, RunRefused
 from harness_builder.split_lock import SplitChanged
 from harness_builder.state import open_state
 
-RECORD_KEYS = {"area", "run", "task", "version", "harness_hash", "run_seconds",
+RECORD_KEYS = {"area", "pool", "run", "task", "version", "harness_hash", "run_seconds",
                "solver_settings", "model_allowed", "run_result", "score_result", "invalid",
                "usage"}
 SETTINGS = {"thinking": "high", "max_output_tokens": "4096"}  # as in the stub's scenario.json

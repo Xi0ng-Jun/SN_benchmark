@@ -228,6 +228,10 @@ class OpsServer:
                        "remaining": {k: cap - used.get(k, 0) for k, cap in caps.items()}},
             "materials": [self._view("materials", m["material"])
                           for m in self.materials.entries()],
+            # runs of v0 the researcher made before development started, if any
+            "baseline_runs": [{"task": e["data"]["task"], "invalid": e["data"]["invalid"],
+                               "run_dir": self._view("records", "runs", e["data"]["run"])}
+                              for e in self.ledger.entries("baseline_run")],
             "delivered": delivered["data"] if delivered else None,
             "delivery_checks": checks,
             "now": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

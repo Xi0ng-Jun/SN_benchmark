@@ -47,6 +47,8 @@ the result with the general agent as it was. Your cost is model tokens and time.
   runs/rNNNN/out (the run's whole output = its product), runs/rNNNN/score (the raw
   output of the official scoring), logs, usage.json, record.json. Read-only.
   {records}/trial holds the trial runs of delivery checks, in the same form.
+  If the researcher ran v0 on practice tasks before you started (a baseline), those
+  runs are here too, in the same form; `hb status` lists them under baseline_runs.
 - {versions}: every harness version (v0 = the general agent as it was). Read-only.
 - {workspace}: yours. {workspace}/harness is a writable copy of the harness; keep
   notes, scripts and anything else here.

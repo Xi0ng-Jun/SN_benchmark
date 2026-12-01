@@ -24,6 +24,11 @@ service accepts that many tokens. Neither option changes `solver_settings`.
 
 ## What the developer sees
 
+For a new state directory, the practice baseline no longer needs the import described
+below: `hb-host baseline` runs v0 on the practice tasks straight into the developer's
+records (see `docs/scenario-interface.md`, section 8). `practice_materials.py` and
+`init_development.py` are kept because the state of the first round was built with them.
+
 Initialize a **new** external state after finalizing the split and settings and running `prepare.py` without `--with-tests`:
 
 ```sh

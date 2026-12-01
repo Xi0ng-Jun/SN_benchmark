@@ -12,7 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import check, delivery, exam
+from . import baseline, check, delivery, exam
 from .gateway import TOKEN_COUNTERS
 from .harness_repo import HarnessError, tree_hash
 from .ledger import now
@@ -155,10 +155,15 @@ def build(state: State) -> dict:
     def of(kind: str, area: str | None = None) -> list[dict]:
         return [e for e in kinds.get(kind, []) if area is None or e["data"].get("area") == area]
 
+    def asked(kind: str, wanted: bool) -> list[dict]:
+        """Runs in the developer's records folder: its own (False) or the baseline's (True)."""
+        return [e for e in of(kind, DEV_AREA)
+                if (e["data"].get("pool") == baseline.POOL) == wanted]
+
     runs = of("run_finished")
-    dev_runs = of("run_finished", DEV_AREA)
+    dev_runs, base_runs = asked("run_finished", False), asked("run_finished", True)
     developer, dev_run_use = _usage(of("dev_session_finished")), _usage(
-        dev_runs + of("run_aborted", DEV_AREA))
+        dev_runs + asked("run_aborted", False))
     sessions = of("dev_session_finished")
     return {
         "generated": now(),
@@ -174,15 +179,17 @@ def build(state: State) -> dict:
             "development": {
                 "developer_agent": developer, "runs": dev_run_use,
                 "total": {k: developer[k] + dev_run_use[k] for k in COUNTERS}},
+            "baseline": _usage(base_runs + asked("run_aborted", True)),
             "delivery_trials": _usage(of("run_finished", delivery.TRIAL_AREA)),
             "access_checks": _usage([e for e in runs if e["data"]["area"].startswith(
                 check.AREA + "/")])},
         "development": {
             "sessions": {**_count(sessions), "seconds": round(
                 sum(e["data"]["seconds"] for e in sessions), 3)},
+            "baseline_runs": _count(base_runs),
             "runs": _count(dev_runs),
             "runs_refused": _count(of("run_refused", DEV_AREA)),
-            "runs_aborted": _count(of("run_aborted", DEV_AREA)),
+            "runs_aborted": _count(asked("run_aborted", False)),
             "scorings": _count(of("score_finished", DEV_AREA)),
             "environment_commands": _count(of("enter_finished", DEV_AREA)),
             "materials_added": _count(of("material_added")),
@@ -285,6 +292,8 @@ def render(r: dict) -> str:
 
     agent, asked = costs["development"]["developer_agent"], costs["development"]["runs"]
     out += ["## Costs", "",
+            f"- Baseline runs before development: {_usage_text(costs['baseline'])}"
+            f"{_refs(costs['baseline']['records'])}",
             f"- Development, developer agent: {_usage_text(agent)}{_refs(agent['records'])}",
             f"- Development, runs it asked for: {_usage_text(asked)}{_refs(asked['records'])}",
             f"- Development, total: {_usage_text(costs['development']['total'])}",
@@ -309,7 +318,8 @@ def render(r: dict) -> str:
     out.append("")
 
     out += ["## Development process", ""]
-    for label, key in (("Runs", "runs"), ("Runs refused", "runs_refused"),
+    for label, key in (("Baseline runs made before development", "baseline_runs"),
+                       ("Runs", "runs"), ("Runs refused", "runs_refused"),
                        ("Runs aborted", "runs_aborted"), ("Scorings", "scorings"),
                        ("Environment commands", "environment_commands"),
                        ("Additions to the materials", "materials_added"),

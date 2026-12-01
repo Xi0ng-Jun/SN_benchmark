@@ -12,6 +12,10 @@ the host side is called ``hb-host`` so the two cannot be confused.
   add-material PATH [--note TEXT]
                       add a file or folder to the materials; only before the first
                       development session
+  baseline [--task TASK]... [--repeats N]
+                      run the initial harness on the practice tasks, into the records
+                      the developer agent will see; only before the first development
+                      session
   develop [--sandbox container|local] [--materials DIR]...
                       start a development session, or continue with another one
   limits [KEY=JSON]...
@@ -41,7 +45,7 @@ import signal
 import sys
 from pathlib import Path
 
-from . import check, delivery, exam, report
+from . import baseline, check, delivery, exam, report
 from . import scenario as sc
 from .develop import DevSession, SessionRefused, make_sandbox
 from .gateway import Gateway, GatewayError
@@ -62,7 +66,7 @@ class Refused(Exception):
 
 ERRORS = (Refused, sc.ScenarioError, SplitChanged, LedgerError, GatewayError, SessionRefused,
           Busy, delivery.DeliveryError, exam.ExamRefused, MaterialsError, HarnessError,
-          RunRefused, check.CheckRefused)
+          RunRefused, check.CheckRefused, baseline.BaselineRefused)
 
 
 def _open(ns) -> State:
@@ -132,6 +136,19 @@ def _check(ns) -> int:
                            enter_command=ns.enter_command, sandbox=sandbox)
     _print(result)
     return 0 if result["ok"] else 1
+
+
+def _baseline(ns) -> int:
+    state = _open(ns)
+    with _gateway(state) as gateway:
+        try:
+            result = baseline.run(state, gateway, tasks=ns.task, repeats=ns.repeats)
+        except KeyboardInterrupt:
+            print(f"{PROG}: the baseline was interrupted; run 'baseline' again to continue it",
+                  file=sys.stderr)
+            return 1
+    _print(result)
+    return 1 if result["without_valid_run"] else 0
 
 
 def _add_material(ns) -> int:
@@ -269,6 +286,10 @@ def _parser() -> argparse.ArgumentParser:
                    help="'none' leaves out the probe of the developer sandbox")
     c.add_argument("--enter-command", nargs="+", metavar="ARG",
                    help="the command for the environment step (default: true); give it last")
+    c = command("baseline", _baseline, "run the initial harness on practice tasks first")
+    c.add_argument("--task", action="append", metavar="TASK",
+                   help="a practice task to run (repeatable; default: all of them)")
+    c.add_argument("--repeats", type=int, default=1, help="runs per task (default 1)")
     c = command("add-material", _add_material,
                 "add a file or folder to the materials (before development only)")
     c.add_argument("path")
