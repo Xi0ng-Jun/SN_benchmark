@@ -6,6 +6,9 @@
 The name ``hb`` is the developer agent's command inside the sandbox (client.py);
 the host side is called ``hb-host`` so the two cannot be confused.
 
+  check [--task TASK] [--seconds N] [--sandbox container|none] [--enter-command ARG...]
+                      try the scenario's commands and the developer sandbox once and
+                      say which steps went through
   add-material PATH [--note TEXT]
                       add a file or folder to the materials; only before the first
                       development session
@@ -38,7 +41,7 @@ import signal
 import sys
 from pathlib import Path
 
-from . import delivery, exam, report
+from . import check, delivery, exam, report
 from . import scenario as sc
 from .develop import DevSession, SessionRefused, make_sandbox
 from .gateway import Gateway, GatewayError
@@ -59,7 +62,7 @@ class Refused(Exception):
 
 ERRORS = (Refused, sc.ScenarioError, SplitChanged, LedgerError, GatewayError, SessionRefused,
           Busy, delivery.DeliveryError, exam.ExamRefused, MaterialsError, HarnessError,
-          RunRefused)
+          RunRefused, check.CheckRefused)
 
 
 def _open(ns) -> State:
@@ -119,6 +122,16 @@ def _develop(ns) -> int:
                 signal.signal(signal.SIGTERM, previous)
     _print(record)
     return 0
+
+
+def _check(ns) -> int:
+    state = _open(ns)
+    sandbox = None if ns.sandbox == "none" else make_sandbox(state.scenario, ns.sandbox)
+    with _gateway(state) as gateway:
+        result = check.run(state, gateway, task=ns.task, seconds=ns.seconds,
+                           enter_command=ns.enter_command, sandbox=sandbox)
+    _print(result)
+    return 0 if result["ok"] else 1
 
 
 def _add_material(ns) -> int:
@@ -248,6 +261,14 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--materials", action="append", default=[], metavar="DIR",
                    help="a folder to add to the materials first (skipped if already added; "
                         "refused once a session has been started)")
+    c = command("check", _check, "try the scenario's commands and the sandbox once")
+    c.add_argument("--task", help="the practice task to use (default: the first one)")
+    c.add_argument("--seconds", type=float,
+                   help="a shorter time limit for the run of the initial harness")
+    c.add_argument("--sandbox", choices=("container", "none"), default="container",
+                   help="'none' leaves out the probe of the developer sandbox")
+    c.add_argument("--enter-command", nargs="+", metavar="ARG",
+                   help="the command for the environment step (default: true); give it last")
     c = command("add-material", _add_material,
                 "add a file or folder to the materials (before development only)")
     c.add_argument("path")

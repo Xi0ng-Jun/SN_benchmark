@@ -12,7 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import delivery, exam
+from . import check, delivery, exam
 from .gateway import TOKEN_COUNTERS
 from .harness_repo import HarnessError, tree_hash
 from .ledger import now
@@ -174,7 +174,9 @@ def build(state: State) -> dict:
             "development": {
                 "developer_agent": developer, "runs": dev_run_use,
                 "total": {k: developer[k] + dev_run_use[k] for k in COUNTERS}},
-            "delivery_trials": _usage(of("run_finished", delivery.TRIAL_AREA))},
+            "delivery_trials": _usage(of("run_finished", delivery.TRIAL_AREA)),
+            "access_checks": _usage([e for e in runs if e["data"]["area"].startswith(
+                check.AREA + "/")])},
         "development": {
             "sessions": {**_count(sessions), "seconds": round(
                 sum(e["data"]["seconds"] for e in sessions), 3)},
@@ -289,7 +291,9 @@ def render(r: dict) -> str:
             f"- Development time: {dev['sessions']['seconds']} s in {dev['sessions']['count']} "
             f"session(s){_refs(dev['sessions']['records'])}",
             f"- Delivery trial runs: {_usage_text(costs['delivery_trials'])}"
-            f"{_refs(costs['delivery_trials']['records'])}"]
+            f"{_refs(costs['delivery_trials']['records'])}",
+            f"- Access check runs: {_usage_text(costs['access_checks'])}"
+            f"{_refs(costs['access_checks']['records'])}"]
     for x in r["exams"]:
         for name, tasks in x["scores"].items():
             for task, repeats in tasks.items():

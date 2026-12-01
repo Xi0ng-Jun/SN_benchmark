@@ -117,6 +117,19 @@ class SessionRefused(Exception):
     pass
 
 
+def copy_practice_tasks(scenario, dst: Path) -> None:
+    """Make ``dst`` the read-only view of the practice tasks: one folder per task."""
+    remove_tree(dst)
+    dst.mkdir(parents=True)
+    for tid in scenario.practice:
+        files = scenario.tasks[tid].files
+        if files is not None:
+            shutil.copytree(files, dst / tid, symlinks=True)
+        else:
+            (dst / tid).mkdir()
+    make_read_only(dst)
+
+
 def make_sandbox(scenario, kind: str):
     dev = scenario.developer
     if kind == "local":
@@ -156,16 +169,7 @@ class DevSession:
     def prepare(self) -> Layout:
         lay = self.layout()
         install_bin(lay.bin)
-        remove_tree(lay.tasks)
-        lay.tasks.mkdir(parents=True)
-        for tid in self.scenario.practice:
-            files = self.scenario.tasks[tid].files
-            dst = lay.tasks / tid
-            if files is not None:
-                shutil.copytree(files, dst, symlinks=True)
-            else:
-                dst.mkdir()
-        make_read_only(lay.tasks)
+        copy_practice_tasks(self.scenario, lay.tasks)
         for d in (lay.requests, lay.responses, lay.records, lay.workspace):
             d.mkdir(parents=True, exist_ok=True)
         harness = lay.workspace / "harness"
