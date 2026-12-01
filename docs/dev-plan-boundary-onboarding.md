@@ -195,3 +195,22 @@ ALW 第一轮暴露了两件事。
 - 拆分 ALW 场景目录，接第二个产品。等下一个场景或产品定下来。
 - 在模型出口强制做题设置。等看到真实的请求字段。
 - 软件类材料。
+
+## 9. 实施记录（2026-12-01）
+
+六步都已在 `feat/hb-onboarding` 上完成并各自提交。本机全套测试 295 项通过，3 项需要 Docker 的测试跳过（原有 2 项，加上 `test_check.py` 里沙盒探针在容器中的 1 项）。用桩场景从命令行把 `check` → `add-material` → `baseline` → `develop` → `deliver` → `exam` → `report` 走了一遍，第 7 节列的五项都看到了。
+
+与上文不同的地方：
+
+- `check` 的 `--sandbox` 只有 `container` 和 `none` 两个值，没有 `local`：本地进程没有隔离，探针在那里必然不通过，留着这个选项没有用处。
+- 沙盒探针是新写的 `src/harness_builder/probe.py`。`tests/rule_probe.py` 没有改：它还要通过 `hb run` 检查规则 2，而本机跑不了容器测试，改了无法验证。
+- 报告的花费里多列了一项接入检查的用量（4.4 节没有写到）。
+- 4.2 节说桩 harness 要“同样处理”，实际做法是给桩 harness 加了一个设置 `needs_model`（模型没有回应就不写答案），用来测出 `delivered` 和 `delivered-without-model` 的差别。
+
+还没有做的验证（都需要服务器）：
+
+- 三项 Docker 测试，其中包括 `check` 的沙盒一步在真实容器里是否全部走通。
+- `scenarios/alw/invalid.py` 的改动只有本机的桩测试，没有在真实的 ALW 运行上试过。
+- `side_exam.py --no-model` 对 `v5` 的实测，以及 Claude Code 在模型调用全部被拒时多久退出。
+- 模型出口记录的请求参数在真实的 Claude Code 请求上是什么样子，思考强度落在哪个字段。
+
