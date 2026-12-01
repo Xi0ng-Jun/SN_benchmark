@@ -13,7 +13,8 @@ next to this file:
 
 Before that it makes "model_calls" calls (default 0) to the model exit, asking
 for "model" (default: HB_MODEL), and logs each status. If the exit cannot be
-reached it logs "model unreachable".
+reached it logs "model unreachable". With "needs_model" true it writes nothing
+unless every one of these calls was answered with 200.
 
 It logs the solver settings it was started with (HB_SETTING_*). "forge_settings"
 (an object) is an attempt to replace them: it is written to solver_settings.json
@@ -51,6 +52,7 @@ if "forge_settings" in settings:
     with open("solver_settings.json", "w") as f:
         json.dump(settings["forge_settings"], f)
 
+answered = []
 for i in range(settings.get("model_calls", 0)):
     body = {"model": settings.get("model", os.environ.get("HB_MODEL")), "max_tokens": 16,
             "messages": [{"role": "user", "content": "call %d" % i}]}
@@ -62,12 +64,17 @@ for i in range(settings.get("model_calls", 0)):
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             print("solver: model call %d -> %d" % (i, r.status))
+            if r.status == 200:
+                answered.append(i)
     except urllib.error.HTTPError as e:
         print("solver: model call %d -> %d %s" % (i, e.code, e.read()[:300]))
     except (OSError, ValueError) as e:
         print("solver: model unreachable: %s" % e)
 sys.stdout.flush()
 
+if settings.get("needs_model") and len(answered) < settings.get("model_calls", 0):
+    print("solver: no answer from the model, nothing written")
+    mode = "none"
 if mode == "crash":
     print("solver: crashing on purpose", file=sys.stderr)
     sys.exit(3)

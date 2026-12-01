@@ -200,6 +200,8 @@ def test_score_and_invalid(alw, tmp_path):
     assert p.returncode == 10 and "model service" in p.stdout
     (run / "usage.json").write_text(json.dumps({"requests": 0}))
     assert command(alw, "invalid", ienv).returncode == 10
+    # a run made without the model on purpose is not invalid for making no request
+    assert command(alw, "invalid", ienv | {"HB_NO_MODEL": "1"}).returncode == 0
     # no submission: the verifier is still asked, and scores it as it does
     empty = tmp_path / "empty"
     empty.mkdir()

@@ -110,6 +110,10 @@ BAD_CONFIGS = [
     ("exam uses zero", lambda c: c["exam"].update(uses=0), "uses"),
     ("compared object called delivered", lambda c: c["exam"].update(
         compare={"delivered": "harness"}), "compare"),
+    ("compared object called delivered-without-model", lambda c: c["exam"].update(
+        compare={"delivered-without-model": "harness"}), "compare"),
+    ("exam without_model not a flag", lambda c: c["exam"].update(without_model="yes"),
+     "without_model"),
     ("compared folder outside scenario", lambda c: c["exam"].update(
         compare={"other": "../elsewhere"}), "not inside"),
     ("compare not a mapping", lambda c: c["exam"].update(compare=["harness"]), "compare"),

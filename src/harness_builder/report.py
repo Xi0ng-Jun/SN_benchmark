@@ -227,7 +227,8 @@ def render(r: dict) -> str:
                 f"Settings: {json.dumps(x['settings'], sort_keys=True)}",
                 f"Solver settings: {json.dumps(x['solver_settings'], sort_keys=True)}", ""]
         for o in x["objects"]:
-            out += [f"- {o['name']}: harness {o['version']}, hash {o['hash']}"]
+            out += [f"- {o['name']}: harness {o['version']}, hash {o['hash']}"
+                    + ("" if o.get("model", True) else "; every model call refused")]
         out += ["", "Official score of every run (object, task, repeat, attempt):", ""]
         for name, tasks in x["scores"].items():
             for task, repeats in tasks.items():

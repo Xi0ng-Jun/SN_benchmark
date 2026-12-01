@@ -13,6 +13,11 @@ With a gateway, each run gets its own credential for the solver model, capped by
 ``limits.run_budget``; its usage goes into the record. A run is refused before it
 starts when the runner's budget pool is used up.
 
+A run may be made without the model (``model=False``): its credential allows no
+request at all, so the model exit refuses every call and counts it under
+``refused``. The record says so (``model_allowed``), and the run and invalid
+commands are told (``HB_NO_MODEL``).
+
 Every run is scored, whatever its exit code. Whether a run is invalid is decided
 only by the scenario's invalid-run command. Nothing here reads the score.
 Finished directories are made read-only.
@@ -46,6 +51,7 @@ class ModelAccess:
 
 
 NO_MODEL = ModelAccess("", "", "")
+NO_MODEL_CAPS = {"requests": 0}  # a credential with this cap is refused on its first request
 
 
 def result_dict(r: CommandResult) -> dict:
@@ -95,11 +101,12 @@ class Runner:
         return seconds
 
     def run(self, task: str, version: str, *, seconds: float | None = None,
-            harness: Path | None = None) -> dict:
+            harness: Path | None = None, model: bool = True) -> dict:
         """Run harness ``version`` on ``task``, score it, apply the invalid-run condition.
 
         ``seconds`` asks for a shorter time limit. ``harness`` is a copy of the version at
         another place to run instead of the stored one; its content must be the same.
+        ``model=False`` makes the model exit refuse every model call of this run.
         """
         self._allowed(task)
         run_seconds = self.run_limit(seconds)
@@ -118,28 +125,29 @@ class Runner:
         d = self._new_dir("runs", "r")
         base = {"area": self.area, "run": d.name, "task": task, "version": version,
                 "harness_hash": meta["hash"], "run_seconds": run_seconds,
-                "solver_settings": dict(self.scenario.solver_settings)}
+                "solver_settings": dict(self.scenario.solver_settings),
+                "model_allowed": model}
         self.ledger.append("run_started", **base)
         limits = self.scenario.limits
         usage = None
         try:
             key, access = None, NO_MODEL
             if self.gateway is not None:
-                model = self.scenario.models["solver"]
-                key = self.gateway.issue(f"{self.area}/runs/{d.name}", self.pool, model,
-                                         limits["run_budget"])
-                access = ModelAccess(self.gateway.url, key, model)
+                name = self.scenario.models["solver"]
+                key = self.gateway.issue(f"{self.area}/runs/{d.name}", self.pool, name,
+                                         limits["run_budget"] if model else NO_MODEL_CAPS)
+                access = ModelAccess(self.gateway.url, key, name)
             try:
                 run = self.scenario.run(task, harness, d / "out", d, model_url=access.url,
                                         model_key=access.key, model=access.model,
-                                        timeout=run_seconds)
+                                        timeout=run_seconds, no_model=not model)
             finally:
                 if key is not None:
                     usage = self.gateway.close(key)
                     (d / "usage.json").write_text(json.dumps(usage, indent=1))
             score = self.scenario.score(task, d / "out", d / "score", d,
                                         timeout=limits["score_seconds"], private_out=self._private_score(d))
-            invalid = self._invalid(task, d)
+            invalid = self._invalid(task, d, no_model=not model)
         except BaseException as e:
             make_read_only(d)
             self.ledger.append("run_aborted", **base, error=repr(e), usage=usage)
@@ -199,8 +207,8 @@ class Runner:
     def enter_dir(self, enter_id: str) -> Path:
         return self.dir / "enters" / enter_id
 
-    def _invalid(self, task: str, d: Path) -> dict:
-        r = self.scenario.check_invalid(task, d, d,
+    def _invalid(self, task: str, d: Path, no_model: bool = False) -> dict:
+        r = self.scenario.check_invalid(task, d, d, no_model=no_model,
                                         timeout=self.scenario.limits["score_seconds"])
         if r is None:
             return {"verdict": "no_condition"}

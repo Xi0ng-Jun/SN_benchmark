@@ -9,7 +9,7 @@ AnalogLayoutWorld as a scenario for `harness_builder` (interface: `docs/scenario
 | `run.py` | run command: one Harbor trial, the harness's `start` in place of Claude Code |
 | `score.py` | score command: `alw verify` on `<product>/submission` |
 | `enter.py` | enter command: a command in the task's container, no agent, no network |
-| `invalid.py` | invalid-run condition |
+| `invalid.py` | invalid-run condition; a run made without the model (`HB_NO_MODEL`) is not judged by the conditions about the model service |
 | `container/` | mounted into the task container by `run.py`: the entry that runs `start`, and the launcher that applies the fixed solver settings |
 | `harness/` | the starting harness: Claude Code as it is |
 | `materials/` | what the researcher tells the developer agent about the operations |

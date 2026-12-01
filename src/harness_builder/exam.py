@@ -1,9 +1,12 @@
 """The final exam (rule 6), held exactly as the scenario's ``exam`` settings say.
 
-Compared objects: the delivered harness (named ``delivered``) and every harness
-folder under ``exam.compare``. Each object is run on every exam task ``repeats``
-times, by one runner: the same run command, score command, limits, solver
-settings and invalid-run condition for all of them. Each run is one of
+Compared objects: the delivered harness (named ``delivered``), every harness
+folder under ``exam.compare`` and, when ``exam.without_model`` is true, the
+delivered harness once more with every model call refused (named
+``delivered-without-model``): what it scores does not come through the model.
+Each object is run on every exam task ``repeats`` times, by one runner: the same
+run command, score command, limits, solver settings and invalid-run condition for
+all of them. Each run is one of
 
 - ``scored``:   the score command ended with exit code 0 and a number stands at
                 the configured place; that number counts;
@@ -32,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import delivery
 from .harness_repo import HarnessError, tree_hash
 from .runs import Runner
-from .scenario import DELIVERED, ScenarioError
+from .scenario import DELIVERED, WITHOUT_MODEL, ScenarioError
 from .state import State, exclusive
 
 AREA = "exam"
@@ -115,6 +118,9 @@ def _begin(state: State) -> dict:
     if passed is None:
         _refuse(state, "the version delivered last has not passed a delivery check")
     objects = [{"name": DELIVERED, "version": passed["version"], "hash": passed["hash"]}]
+    if scenario.exam_settings.get("without_model"):
+        objects.append({"name": WITHOUT_MODEL, "version": passed["version"],
+                        "hash": passed["hash"], "model": False})
     try:
         if tree_hash(state.repo.path(passed["version"])) != passed["hash"]:
             _refuse(state, f"the delivered harness {passed['version']} was changed after it was "
@@ -175,6 +181,7 @@ def run(state: State, gateway) -> dict:
 
         xid, reruns = start["exam"], start["settings"]["invalid_reruns"]
         versions = {o["name"]: o["version"] for o in start["objects"]}
+        with_model = {o["name"]: o.get("model", True) for o in start["objects"]}
         runner = Runner(state, f"{AREA}/{xid}", start["tasks"], gateway=gateway, pool=POOL)
         done = attempts_by_slot(runs)
         halt = threading.Event()  # set on an error or an interrupt: no further run starts
@@ -185,7 +192,7 @@ def run(state: State, gateway) -> dict:
             try:
                 while not halt.is_set() and (not attempts or (
                         attempts[-1]["outcome"] == "invalid" and len(attempts) <= reruns)):
-                    record = runner.run(task, versions[name])
+                    record = runner.run(task, versions[name], model=with_model[name])
                     outcome, score = _outcome(state, runner, record)
                     attempts.append(ledger.append(
                         "exam_run", exam=xid, object=name, version=versions[name], task=task,

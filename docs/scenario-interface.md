@@ -61,6 +61,7 @@
   "solver_settings": {"thinking": "high", "max_output_tokens": "32000"},
   "exam": {
     "compare": {"general": "harness"},
+    "without_model": true,
     "repeats": 3,
     "aggregate": "mean",
     "failure_score": 0,
@@ -197,7 +198,7 @@
 
 ### 2.11 exam
 
-最终考试的设置。六个键都必须写。
+最终考试的设置。下表前六个键都必须写，`without_model` 可以不写。
 
 | 键 | 含义 | 值 |
 |---|---|---|
@@ -207,8 +208,12 @@
 | `failure_score` | 一次运行没有得到官方分数、又不符合无效条件时，按多少分计入 | 数 |
 | `invalid_reruns` | 一次运行符合无效条件时，最多重跑几次 | 整数，0 或更大 |
 | `uses` | 考试题可以使用几次：在一个状态目录里最多举行几场考试 | 正整数 |
+| `without_model` | 可选。为真时多一个对比对象 `delivered-without-model`：交付的 harness 再考一遍，但每一次模型调用都被模型出口拒绝 | `true` 或 `false`，不写等于 `false` |
 
 说明：
+
+- `delivered-without-model` 用的是和 `delivered` 同一个版本、同一个哈希的文件夹，同样的运行命令、时限和打分。它的分数是交付物不经过模型就能拿到的部分：与 `delivered` 差得越少，交付物越接近一个解题程序。这个名字和 `delivered` 一样不能用作别的对象的名字。
+- 不给模型的运行怎样实现：这次运行的凭据不允许任何请求，所以每个请求都在模型出口被拒绝（HTTP 403），记在 `usage.json` 的 `refused.budget` 里，`requests` 为 0。运行命令和无效判定命令另外收到 `HB_NO_MODEL=1`（见 3.2、3.5）。harness 的 `start` 不会被单独告知，它看到的只是模型调用失败。这种运行最长仍可能用满 `limits.run_seconds`。
 
 - 对比对象的文件夹在考试开始时才读取，要求和初始 harness 相同（有可执行的 `start`）。想和通用 agent 原样对比，就把 `initial_harness` 的路径再写一遍。文件夹可以在开发结束之后才放进场景目录，例如「通用 agent 直接拿到材料文件夹」这个对比对象。
 - 名字的写法与题目编号相同。
@@ -238,6 +243,7 @@
 | `HB_MODEL_KEY` | 这次运行的凭据 |
 | `HB_MODEL` | 做题模型的名字 |
 | `HB_SETTING_<名字>` | 研究员固定的做题设置，`solver_settings` 里每项一个；没有配置时一个也没有 |
+| `HB_NO_MODEL` | 值为 `1`：这次运行不给模型，每一次模型调用都会被模型出口拒绝（见 2.11 的 `without_model`）。其他运行没有这个变量。运行命令不需要为此做任何事，模型地址和凭据照常交给 `start` |
 | `HB_SECONDS` | 这次运行命令的时限（秒）：`limits.run_seconds`，或开发 agent 要求的更短的值。不限时没有这个变量。运行命令可以据此在被外部程序结束之前自己让 agent 停下、收好产出 |
 
 要求：
@@ -286,6 +292,7 @@
 | 变量 | 含义 |
 |---|---|
 | `HB_TASK` | 题目编号 |
+| `HB_NO_MODEL` | 值为 `1`：这次运行是按设置不给模型的。判定条件里凡是针对模型服务的（例如「没有任何模型请求」「等模型的时间占比过高」），对这种运行不应该算数，否则它们会全部被判无效。其他运行没有这个变量 |
 | `HB_RUN` | 这次运行的记录目录，只读。其中 `out/` 是运行的输出目录，`score/` 是打分的原始输出，`run.stdout`、`run.stderr`、`score.stdout`、`score.stderr` 是两条命令的输出，`usage.json` 是这次运行经模型出口的用量（见下） |
 
 `usage.json` 的字段：`requests`、四种 token 计数和 `total_tokens`；`upstream_errors`（上游返回 429、5xx 或连不上的次数）；`refused`（被拒绝的请求数，按原因 `model` 或 `budget` 分）；`response_models`（响应里出现过的模型名）；`wait_seconds`（等上游开始回应的累计秒数）；`seconds`（请求的累计秒数）；`in_flight_at_close`（运行结束收回凭据时仍未完成的请求数，正常为 0；这些请求的用量计入开发预算，但不在这份记录里）；以及 `owner`、`pool`、`model`、`caps`。判定条件可以用这些字段，例如上游出错就算无效。
@@ -339,9 +346,9 @@
 
 考试怎样进行：
 
-- 对比对象是交付的 harness（`delivered`）和 `exam.compare` 里的每个文件夹。对比文件夹在考试开始时存为 harness 的版本并记下哈希。
+- 对比对象是交付的 harness（`delivered`）、`exam.without_model` 为真时的 `delivered-without-model`，和 `exam.compare` 里的每个文件夹。对比文件夹在考试开始时存为 harness 的版本并记下哈希。
 - 每个对比对象在每道考试题上跑 `repeats` 次，同时进行的运行不超过 `limits.parallel_runs` 个。
-- 所有对象用同一条运行命令、同一条打分命令、同样的 `limits.run_seconds`、`limits.score_seconds`、`limits.run_budget`、同一个做题模型、同一份 `solver_settings`、同一个无效判定命令。考试的模型用量不占开发预算。
+- 所有对象用同一条运行命令、同一条打分命令、同样的 `limits.run_seconds`、`limits.score_seconds`、`limits.run_budget`、同一个做题模型、同一份 `solver_settings`、同一个无效判定命令。唯一的例外是 `delivered-without-model`：它的模型用量上限是 0。考试的模型用量不占开发预算。
 - 每次运行按下面三种情况之一记下：
 
 | 记为 | 条件 | 怎样计入 |

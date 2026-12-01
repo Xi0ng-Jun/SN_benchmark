@@ -2,6 +2,7 @@
 """Run one harness folder on the exam tasks in a state directory of its own.
 
     PYTHONPATH=src python3 -B scripts/side_exam.py SCENARIO STATE HARNESS_DIR [--parallel N]
+                                                   [--no-model]
     PYTHONPATH=src python3 -B scripts/side_exam.py SCENARIO STATE --show
 
 For looking at a version while its development is still going on: that development's
@@ -20,6 +21,10 @@ SIGTERM lets the runs under way finish and starts no new one.
 This is not the final exam: nothing here freezes a delivery, and the researcher sees exam
 results before development has ended. Nobody who has seen them may give materials to a
 later development (rule 5).
+
+``--no-model`` runs the same folder with every model call refused at the model exit: what
+it scores then does not come through the model. These runs are kept apart from the ones
+with the model (same version, own rows in the summary), so both can be held in one STATE.
 
 ``--show`` prints what is on record so far and starts nothing.
 """
@@ -43,16 +48,17 @@ from harness_builder.state import State, exclusive, open_state
 AREA = POOL = "side"
 
 
-def attempts_by_task(state: State, version: str) -> dict[str, list[dict]]:
+def attempts_by_task(state: State, version: str, model: bool = True) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     for e in state.ledger.entries("side_run"):
-        if e["data"]["version"] == version:
+        if e["data"]["version"] == version and e["data"].get("model_allowed", True) == model:
             out.setdefault(e["data"]["task"], []).append(e["data"])
     return out
 
 
 def summary(state: State) -> dict:
-    """What is on record: per version, each exam task's last attempt and the mean."""
+    """What is on record: per version (with the model, and without it if such runs exist),
+    each exam task's last attempt and the mean."""
     exam, failure = state.scenario.exam_settings, state.scenario.exam_settings["failure_score"]
     versions = []
     for e in state.ledger.entries("side_imported"):
@@ -60,8 +66,11 @@ def summary(state: State) -> dict:
             versions.append(e["data"])
     out = {"tasks": list(state.scenario.exam), "failure_score": failure,
            "invalid_reruns": exam["invalid_reruns"], "versions": []}
-    for v in versions:
-        done, rows, counted = attempts_by_task(state, v["version"]), [], []
+    without = {e["data"]["version"] for e in state.ledger.entries("side_run")
+               if not e["data"].get("model_allowed", True)}
+    for v, model in [(v, m) for v in versions for m in (True, False)
+                     if m or v["version"] in without]:
+        done, rows, counted = attempts_by_task(state, v["version"], model), [], []
         for task in state.scenario.exam:
             tries = done.get(task, [])
             last = tries[-1] if tries else {"outcome": None, "score": None, "run": None}
@@ -71,7 +80,8 @@ def summary(state: State) -> dict:
                 counted.append(failure)
             rows.append({"task": task, "outcome": last["outcome"], "score": last["score"],
                          "run": last["run"], "attempts": len(tries)})
-        out["versions"].append({**v, "rows": rows, "counted": len(counted),
+        out["versions"].append({**v, "model_allowed": model, "rows": rows,
+                                "counted": len(counted),
                                 "mean": statistics.fmean(counted) if counted else None})
     return out
 
@@ -94,11 +104,11 @@ def import_harness(state: State, folder: Path) -> dict:
     return data
 
 
-def sit(state: State, gateway, version: str, parallel: int) -> None:
+def sit(state: State, gateway, version: str, parallel: int, model: bool = True) -> None:
     scenario, ledger = state.scenario, state.ledger
     reruns = scenario.exam_settings["invalid_reruns"]
     runner = Runner(state, AREA, scenario.exam, gateway=gateway, pool=POOL)
-    done = attempts_by_task(state, version)
+    done = attempts_by_task(state, version, model)
     halt = threading.Event()
 
     def one(task: str) -> None:
@@ -106,7 +116,7 @@ def sit(state: State, gateway, version: str, parallel: int) -> None:
         try:
             while not halt.is_set() and (not attempts or (
                     attempts[-1]["outcome"] == "invalid" and len(attempts) <= reruns)):
-                record = runner.run(task, version)
+                record = runner.run(task, version, model=model)
                 outcome, score = "no_score", None
                 if record["invalid"]["verdict"] == "invalid":
                     outcome = "invalid"
@@ -115,10 +125,12 @@ def sit(state: State, gateway, version: str, parallel: int) -> None:
                     outcome = "no_score" if score is None else "scored"
                 attempts.append(ledger.append(
                     "side_run", version=version, task=task, attempt=len(attempts) + 1,
-                    area=runner.area, run=record["run"], outcome=outcome, score=score)["data"])
+                    area=runner.area, run=record["run"], outcome=outcome, score=score,
+                    model_allowed=model)["data"])
                 print(f"side_exam: {task} {record['run']} {outcome} {score}", flush=True)
         except Exception as e:  # this task stays without a counting run; the others go on
-            ledger.append("side_error", version=version, task=task, error=repr(e))
+            ledger.append("side_error", version=version, task=task, error=repr(e),
+                          model_allowed=model)
             print(f"side_exam: {task} broke: {e!r}", flush=True)
             traceback.print_exc()
 
@@ -144,6 +156,8 @@ def main(argv=None) -> int:
     ap.add_argument("harness", nargs="?")
     ap.add_argument("--parallel", type=int, default=None,
                     help="runs at a time (default: limits.parallel_runs)")
+    ap.add_argument("--no-model", action="store_true",
+                    help="refuse every model call of these runs")
     ap.add_argument("--show", action="store_true")
     a = ap.parse_args(argv)
     if a.show == (a.harness is not None):
@@ -161,12 +175,13 @@ def main(argv=None) -> int:
     with exclusive(state.root, "side exam"):
         imported = import_harness(state, folder)
         print(f"side_exam: {folder} is {imported['version']} ({imported['hash'][:12]}); "
-              f"{len(state.scenario.exam)} exam tasks, {parallel} at a time", flush=True)
+              f"{len(state.scenario.exam)} exam tasks, {parallel} at a time"
+              + (", every model call refused" if a.no_model else ""), flush=True)
         signal.signal(signal.SIGTERM, _on_term)
         try:
             with Gateway.from_scenario(state.scenario,
                                        log_path=state.root / "model-requests.jsonl") as gw:
-                sit(state, gw, imported["version"], parallel)
+                sit(state, gw, imported["version"], parallel, model=not a.no_model)
         except KeyboardInterrupt:
             print("side_exam: stopped; the same command continues it", file=sys.stderr)
             return 1

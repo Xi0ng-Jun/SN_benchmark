@@ -40,6 +40,21 @@ def test_each_exam_task_is_run_once_and_a_second_call_adds_nothing(
     assert not state.ledger.verify()
 
 
+def test_the_same_folder_can_sit_without_the_model(open_stub_state, make_harness, make_gateway):
+    state, gw = open_stub_state(), make_gateway()
+    v = side_exam.import_harness(state, make_harness("correct", model_calls=1,
+                                                     needs_model=True))
+    side_exam.sit(state, gw, v["version"], parallel=2)
+    side_exam.sit(state, gw, v["version"], parallel=2, model=False)
+    rows = side_exam.summary(state)["versions"]
+    assert [(r["version"], r["model_allowed"], r["mean"], r["counted"]) for r in rows] == [
+        (v["version"], True, 1.0, 3), (v["version"], False, 0.0, 3)]
+    records = [e["data"] for e in state.ledger.entries("run_finished")]
+    assert [r["model_allowed"] for r in records] == [True] * 3 + [False] * 3
+    side_exam.sit(state, gw, v["version"], parallel=2, model=False)  # nothing left to run
+    assert len(side_runs(state)) == 6
+
+
 def test_an_invalid_run_is_done_again_and_a_run_without_score_counts_as_failure(
         open_stub_state, make_harness, make_gateway, tmp_path):
     markers = tmp_path / "markers"

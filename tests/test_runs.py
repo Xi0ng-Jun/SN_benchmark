@@ -11,7 +11,8 @@ from harness_builder.split_lock import SplitChanged
 from harness_builder.state import open_state
 
 RECORD_KEYS = {"area", "run", "task", "version", "harness_hash", "run_seconds",
-               "solver_settings", "run_result", "score_result", "invalid", "usage"}
+               "solver_settings", "model_allowed", "run_result", "score_result", "invalid",
+               "usage"}
 SETTINGS = {"thinking": "high", "max_output_tokens": "4096"}  # as in the stub's scenario.json
 
 
@@ -248,6 +249,34 @@ def test_solver_settings_reach_every_run_and_its_record(state, make_harness):
     assert "solver: settings " + json.dumps(SETTINGS, sort_keys=True) in (
         d / "out" / "agent.log").read_text()
     assert state.ledger.last("run_started")["data"]["solver_settings"] == SETTINGS
+
+
+# --- runs without the model ----------------------------------------------------------------
+
+def test_run_without_the_model(state, make_harness, make_gateway, stub_model):
+    runner = Runner(state, "dev", state.scenario.practice, gateway=make_gateway())
+    needs = state.repo.save(make_harness("correct", model_calls=2, needs_model=True))["version"]
+    with_model = runner.run("p1", needs)
+    without = runner.run("p1", needs, model=False)
+    assert with_model["model_allowed"] is True and raw_score(runner, with_model)["score"] == 1.0
+    assert without["model_allowed"] is False and raw_score(runner, without)["score"] == 0.0
+    assert without["usage"]["requests"] == 0 and without["usage"]["refused"] == {"budget": 2}
+    assert without["usage"]["caps"] == {"requests": 0}
+    assert len(stub_model.received) == 2  # nothing of the second run reached the model
+    assert state.ledger.last("run_started")["data"]["model_allowed"] is False
+    # the run command is told, and only for that run
+    assert (runner.run_dir(without["run"]) / "out" / "no_model.txt").exists()
+    assert not (runner.run_dir(with_model["run"]) / "out" / "no_model.txt").exists()
+    # a harness that does not use the model scores the same without it
+    plain = state.repo.save(make_harness("correct"))["version"]
+    assert raw_score(runner, runner.run("p2", plain, model=False))["score"] == 1.0
+
+
+def test_invalid_condition_is_told_that_a_run_had_no_model(state, make_harness):
+    runner = dev_runner(state)
+    v = state.repo.save(make_harness("unreachable"))["version"]
+    assert runner.run("p1", v)["invalid"]["verdict"] == "invalid"
+    assert runner.run("p1", v, model=False)["invalid"]["verdict"] == "valid"
 
 
 def test_harness_cannot_change_the_solver_settings(state, make_harness, tmp_path):

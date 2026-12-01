@@ -35,5 +35,7 @@ with open(path, "w") as f:
     json.dump(settings, f, sort_keys=True)
 with open(os.path.join(out, "seconds.txt"), "w") as f:  # the time limit this command was told
     f.write(os.environ.get("HB_SECONDS", ""))
+if os.environ.get("HB_NO_MODEL"):  # told that every model call of this run is refused
+    open(os.path.join(out, "no_model.txt"), "w").close()
 print("run: agent exited with %d" % code)
 sys.exit(code)

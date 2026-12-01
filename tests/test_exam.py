@@ -4,7 +4,7 @@ import shutil
 
 import pytest
 
-from harness_builder import delivery, exam
+from harness_builder import delivery, exam, report
 from harness_builder.develop import DevSession, SessionRefused
 from harness_builder.runs import Runner
 from harness_builder.sandbox import LocalSandbox
@@ -83,6 +83,42 @@ def test_every_object_sits_every_exam_task_under_the_same_conditions(ready):
     assert done["changed_since_start"] == []
     assert not (state.root / "dev" / "runs").exists()  # nothing of the exam under dev records
     assert state.ledger.verify() == []
+
+
+def test_delivered_harness_also_sits_without_the_model(ready, edit_config):
+    edit_config(lambda c: c["exam"].update(without_model=True))
+    state, gw = ready(model_calls=1, needs_model=True)  # its answer comes through the model
+    delivered = delivery.accepted(state)
+    done = exam.run(state, gw)
+
+    start = state.ledger.last("exam_started")["data"]
+    same = {"version": delivered["version"], "hash": delivered["hash"]}
+    assert start["objects"] == [
+        {"name": "delivered", **same},
+        {"name": "delivered-without-model", **same, "model": False},
+        {"name": "general", "version": "v0", "hash": state.repo.get("v0")["hash"]}]
+    runs, records = exam_runs(state), run_records(state)
+    assert len(runs) == len(records) == 3 * 3 * 2
+    for r in runs:
+        rec = records[r["run"]]
+        assert rec["model_allowed"] is (r["object"] != "delivered-without-model")
+        if r["object"] == "delivered-without-model":
+            assert rec["usage"]["requests"] == 0 and rec["usage"]["refused"] == {"budget": 1}
+            assert rec["version"] == delivered["version"] and r["outcome"] == "scored"
+    assert {k: (v["aggregate"], v["counted"]) for k, v in done["results"].items()} == {
+        "delivered": (1.0, 6), "delivered-without-model": (0.0, 6), "general": (0.0, 6)}
+    text = report.render(report.build(state))
+    assert (f"- delivered-without-model: harness {delivered['version']}, hash "
+            f"{delivered['hash']}; every model call refused") in text
+    assert "- delivered-without-model: 0.0 over 6 runs" in text
+
+
+def test_a_harness_that_needs_no_model_scores_the_same_without_it(ready, edit_config):
+    edit_config(lambda c: c["exam"].update(without_model=True, repeats=1))
+    state, gw = ready()
+    results = exam.run(state, gw)["results"]
+    assert results["delivered"]["aggregate"] == results["delivered-without-model"][
+        "aggregate"] == 1.0
 
 
 @pytest.mark.parametrize("prepare,reason", [

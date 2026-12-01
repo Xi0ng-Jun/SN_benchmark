@@ -37,8 +37,12 @@ MODEL_OPTIONAL = {"upstream_auth_header": str, "upstream_auth_prefix": str,
                   "listen_host": str, "listen_port": int, "url_host": str}
 
 EXAM_KEYS = ("compare", "repeats", "aggregate", "failure_score", "invalid_reruns", "uses")
+EXAM_OPTIONAL = ("without_model",)
 AGGREGATES = ("mean", "median", "min", "max", "sum")
 DELIVERED = "delivered"  # the name of the delivered harness among the compared objects
+# the delivered harness once more, with every model call refused (exam.without_model)
+WITHOUT_MODEL = "delivered-without-model"
+NO_MODEL_ENV = "HB_NO_MODEL"  # set to 1 for the run and invalid commands of such a run
 SETTING_PREFIX = "HB_SETTING_"  # solver settings reach the run command as HB_SETTING_<name>
 
 # Exit code by which the invalid-run check says "this run is invalid".
@@ -97,14 +101,19 @@ class Scenario:
     solver_settings: dict  # fixed by the researcher; passed to every run, never to anything else
 
     def run(self, task: str, harness: Path, out: Path, logs: Path, *, model_url: str,
-            model_key: str, model: str, timeout: float | None = None) -> CommandResult:
+            model_key: str, model: str, timeout: float | None = None,
+            no_model: bool = False) -> CommandResult:
         """Run ``harness``'s start command on ``task``; product and logs go to ``out``.
 
         The solver settings always come from the configuration; no caller can vary them.
+        ``no_model`` only tells the command that every model call of this run is refused
+        (the refusing is done at the model exit, not here).
         """
         env = {"HB_TASK": self._task(task), "HB_HARNESS": str(_existing_dir(harness)),
                "HB_MODEL_URL": model_url, "HB_MODEL_KEY": model_key, "HB_MODEL": model}
         env.update({SETTING_PREFIX + k: v for k, v in self.solver_settings.items()})
+        if no_model:
+            env[NO_MODEL_ENV] = "1"
         if timeout is not None:  # so the command can end the agent itself before it is stopped
             env["HB_SECONDS"] = repr(float(timeout))
         env["HB_OUT"] = str(_mkdir(out))  # checks above run before the directory is made
@@ -135,11 +144,14 @@ class Scenario:
         return self._call("enter", command, logs, timeout, env)
 
     def check_invalid(self, task: str, run_dir: Path, logs: Path, *,
-                      timeout: float | None = None) -> CommandResult | None:
+                      timeout: float | None = None,
+                      no_model: bool = False) -> CommandResult | None:
         """Apply the researcher's invalid-run condition to a run record; None if there is none."""
         if "invalid" not in self.commands:
             return None
         env = {"HB_TASK": self._task(task), "HB_RUN": str(_existing_dir(run_dir))}
+        if no_model:
+            env[NO_MODEL_ENV] = "1"
         return self._call("invalid", [], logs, timeout, env)
 
     def score_value(self, score_out: Path) -> float | None:
@@ -407,16 +419,21 @@ def _developer(dev) -> dict:
 
 
 def _exam(exam, root: Path) -> dict:
-    if not isinstance(exam, dict) or set(exam) != set(EXAM_KEYS):
-        raise ScenarioError(f"exam: must have exactly the keys {list(EXAM_KEYS)}")
+    if (not isinstance(exam, dict) or not set(EXAM_KEYS) <= set(exam)
+            or set(exam) - set(EXAM_KEYS) - set(EXAM_OPTIONAL)):
+        raise ScenarioError(f"exam: must have the keys {list(EXAM_KEYS)}, optionally "
+                            f"{list(EXAM_OPTIONAL)}")
+    if not isinstance(exam.get("without_model", False), bool):
+        raise ScenarioError("exam: without_model must be true or false")
     compare = exam["compare"]
     if not isinstance(compare, dict):
         raise ScenarioError("exam: compare must map names to harness folders")
     folders = {}
     for name, rel in compare.items():
-        if not _TASK_ID.fullmatch(name) or name == DELIVERED:
+        if not _TASK_ID.fullmatch(name) or name in (DELIVERED, WITHOUT_MODEL):
             raise ScenarioError(f"exam: compare: bad name {name!r} (letters, digits, '.', '_', "
-                                f"'-'; {DELIVERED!r} is taken by the delivered harness)")
+                                f"'-'; {DELIVERED!r} and {WITHOUT_MODEL!r} are taken by the "
+                                "delivered harness)")
         if not isinstance(rel, str) or not rel:
             raise ScenarioError(f"exam: compare: {name} must be a path")
         path = (root / rel).resolve()
