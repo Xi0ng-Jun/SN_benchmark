@@ -1,10 +1,10 @@
-"""Step 4: materials only grow and stay as added; questions and answers are archived."""
+"""Materials stay as added and are accepted only before development starts."""
 import os
 
 import pytest
 
 from harness_builder.ledger import Ledger
-from harness_builder.materials import Materials, MaterialsError, Questions
+from harness_builder.materials import Materials, MaterialsError
 
 
 @pytest.fixture
@@ -26,7 +26,9 @@ def test_additions_are_separate_and_recorded(materials, tmp_path):
     f = tmp_path / "paper.txt"
     f.write_text("a paper")
     two = materials.add(f)
-    three = materials.add_text("tip from another model", "tip.md", "check the units")
+    tip = tmp_path / "tip from another model"
+    tip.write_text("check the units")
+    three = materials.add(tip)
     assert [one["material"], two["material"], three["material"]] == [
         "0001-notes", "0002-paper.txt", "0003-tip-from-another-model"]
     assert (materials.root / "0001-notes" / "sub" / "b.txt").read_text() == "second"
@@ -44,7 +46,9 @@ def test_changes_to_materials_are_found(materials, tmp_path):
     src.mkdir()
     (src / "a.md").write_text("first")
     materials.add(src)
-    materials.add_text("x", "x.md", "x")
+    x = tmp_path / "x.md"
+    x.write_text("x")
+    materials.add(x, name="x")
     p = materials.root / "0001-notes" / "a.md"
     os.chmod(p.parent, 0o755)
     os.chmod(p, 0o644)
@@ -63,19 +67,17 @@ def test_missing_source_is_refused(materials, tmp_path):
         materials.add(tmp_path / "nope")
 
 
-def test_questions_and_answers(materials, ledger, tmp_path):
-    qs = Questions(tmp_path / "questions", ledger, materials)
-    q = qs.ask("What unit?", "Not in the materials.", "Assume metres.")
-    assert q["id"] == "q0001"
-    with pytest.raises(MaterialsError):
-        qs.ask("Why?", "", "none")
-    assert qs.list()[0]["answers"] == []
-    m = qs.answer("q0001", "Millimetres.")
-    text = (materials.root / m["material"] / "answer.md").read_text()
-    assert "What unit?" in text and "Millimetres." in text
-    assert qs.list()[0]["answers"] == [m["material"]]
-    with pytest.raises(MaterialsError):
-        qs.answer("q0009", "?")
-    kinds = [e["kind"] for e in ledger.entries()]
-    assert kinds == ["question", "material_added", "answer"]
+def test_nothing_is_added_once_development_has_started(materials, ledger, tmp_path):
+    f = tmp_path / "paper.txt"
+    f.write_text("a paper")
+    materials.add(f)
+    assert not materials.locked()
+    ledger.append("dev_session_started", session="s0001")
+    assert materials.locked()
+    with pytest.raises(MaterialsError, match="no longer accepted"):
+        materials.add(f, note="one more")
+    ledger.append("dev_session_finished", session="s0001", seconds=1)
+    with pytest.raises(MaterialsError, match="no longer accepted"):  # also between sessions
+        materials.add(f)
+    assert [e["material"] for e in materials.entries()] == ["0001-paper.txt"]
     assert materials.verify() == []

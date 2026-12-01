@@ -1,4 +1,4 @@
-"""Step 4: the stand-in developer goes through change, run, score, enter, ask, answer,
+"""Step 4: the stand-in developer goes through change, run, score, enter, materials,
 deliver — once as a local process and once in a network-less container.
 
 The container test needs Docker and an image with python3; it uses $HB_TEST_IMAGE
@@ -9,7 +9,6 @@ import json
 import os
 import shutil
 import subprocess
-import threading
 from pathlib import Path
 
 import pytest
@@ -40,15 +39,6 @@ def container_python():
     return p.stdout.strip().splitlines()[-1], None
 
 
-def answer_questions(session, stop):
-    """The researcher's side: answer every question as soon as it appears."""
-    while not stop.is_set():
-        for q in session.questions.list():
-            if not q["answers"]:
-                session.questions.answer(q["id"], "No preference: keep JSON as in the task.")
-        stop.wait(0.2)
-
-
 def run_stub_developer(state, gateway, sandbox, tmp_path):
     ws = state.root / "workspace"
     ws.mkdir(parents=True, exist_ok=True)
@@ -58,14 +48,7 @@ def run_stub_developer(state, gateway, sandbox, tmp_path):
     notes.mkdir()
     (notes / "README.md").write_text("Answers are JSON objects.\n")
     session.materials.add(notes, note="initial materials")
-    stop = threading.Event()
-    t = threading.Thread(target=answer_questions, args=(session, stop), daemon=True)
-    t.start()
-    try:
-        record = session.run()
-    finally:
-        stop.set()
-        t.join()
+    record = session.run()
     log_path = ws / "dev-log.json"
     log = json.loads(log_path.read_text()) if log_path.exists() else []
     agent_err = (state.root / "sessions" / record["session"] / "agent.stderr").read_text()
@@ -79,9 +62,10 @@ def check_session(state, session, record, log, agent_err):
 
     kinds = [e["kind"] for e in state.ledger.entries()]
     for k in ("material_added", "dev_session_started", "op_request", "run_finished",
-              "score_finished", "enter_finished", "question", "answer",
+              "score_finished", "enter_finished",
               "delivery_designated", "dev_session_finished"):
         assert k in kinds, k
+    assert kinds.count("material_added") == 1  # nothing came in after the start
     assert kinds.count("run_finished") == 3 and kinds.count("score_finished") == 2
 
     delivered = state.ledger.last("delivery_designated")["data"]

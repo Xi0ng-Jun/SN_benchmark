@@ -7,7 +7,6 @@ means the request succeeded, 1 that it was refused or failed, 2 a usage error.
   hb run TASK [--version V | --harness DIR] [--seconds N] [--no-wait]
   hb score TASK PRODUCT_DIR [--no-wait]
   hb enter [--work DIR] TASK -- COMMAND [ARG...]
-  hb ask --question Q --why W --assumption A
   hb deliver [--version V | --harness DIR]
   hb status
   hb wait REQUEST_ID [--timeout SECONDS]
@@ -83,15 +82,11 @@ def main(argv=None):
     e.add_argument("--work", help="exchange directory in the workspace "
                                   "(default: $HB_WORKSPACE/enter/TASK)")
     e.add_argument("command", nargs=argparse.REMAINDER)
-    a = sub.add_parser("ask", help="ask the researcher a question (does not block)")
-    a.add_argument("--question", required=True)
-    a.add_argument("--why", required=True, help="why the materials and runs cannot answer it")
-    a.add_argument("--assumption", required=True, help="what you assume until it is answered")
     d = sub.add_parser("deliver", help="name a harness version as the delivery")
     g = d.add_mutually_exclusive_group()
     g.add_argument("--version")
     g.add_argument("--harness")
-    sub.add_parser("status", help="budget, time, versions, questions, deliveries")
+    sub.add_parser("status", help="budget, time, versions, materials, deliveries")
     w = sub.add_parser("wait", help="wait for the reply to an earlier request")
     w.add_argument("request_id")
     w.add_argument("--timeout", type=float)
@@ -125,8 +120,6 @@ def main(argv=None):
         args["command"] = command
         if ns.work:
             args["work"] = _workspace_rel(ns.work)
-    if ns.cmd == "ask":
-        args.update(question=ns.question, why=ns.why, assumption=ns.assumption)
 
     rid = submit(ns.cmd, args)
     if no_wait:

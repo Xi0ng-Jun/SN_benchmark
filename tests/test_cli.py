@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -36,19 +35,6 @@ def host(stub_dir, tmp_path, stub_model, monkeypatch, capsys):
     return host
 
 
-def answer_when_asked(host, stop):
-    """The researcher at another terminal: answers each question once it is on record."""
-    answered = set()
-    while not stop.is_set():
-        for e in Ledger(host.state / "ledger").entries("question"):
-            qid = e["data"]["id"]
-            if qid not in answered:
-                answered.add(qid)
-                cli.main(["--scenario", str(host.scenario), "--state", str(host.state),
-                          "answer", qid, "No preference: keep JSON as in the task."])
-        stop.wait(0.2)
-
-
 def test_whole_course_from_the_command_line(host, tmp_path):
     notes = tmp_path / "notes"
     notes.mkdir()
@@ -57,26 +43,18 @@ def test_whole_course_from_the_command_line(host, tmp_path):
     shutil.copy(HERE / "stub_developer.py", host.state / "workspace" / "stub_developer.py")
 
     assert host("exam")[0] == 1 and host("deliver")[0] == 1  # nothing delivered yet
-    stop = threading.Event()
-    t = threading.Thread(target=answer_when_asked, args=(host, stop), daemon=True)
-    t.start()
-    try:
-        code, _, err = host("develop", "--sandbox", "local", "--materials", str(notes))
-    finally:
-        stop.set()
-        t.join()
+    code, _, err = host("develop", "--sandbox", "local", "--materials", str(notes))
     log = json.loads((host.state / "workspace" / "dev-log.json").read_text())
     assert code == 0 and all(s["ok"] for s in log), err + json.dumps(
         [s for s in log if not s["ok"]], indent=1)[:3000]
 
-    code, out, _ = host("questions")
-    (question,) = json.loads(out)
-    assert code == 0 and len(question["answers"]) == 1
     code, out, _ = host("status")
     status = json.loads(out)
     assert code == 0 and status["in_use"] is None
     assert status["development"]["runs"]["count"] == 3
-    assert status["development"]["materials_added"]["count"] == 2  # the notes and the answer
+    assert status["development"]["materials_added"]["count"] == 1
+    code, _, err = host("add-material", str(notes))  # development has started
+    assert code == 1 and "no longer accepted" in err
     assert status["delivery"]["delivered"] is None and status["exams"] == []
 
     code, out, _ = host("deliver")
@@ -96,16 +74,16 @@ def test_whole_course_from_the_command_line(host, tmp_path):
                                              "harness_versions": []}
 
     # after the exam nothing goes into this development any more
-    for args in (("develop", "--sandbox", "local"), ("add-material", str(notes)),
-                 ("answer", question["id"], "one more thing"), ("deliver",)):
+    for args in (("develop", "--sandbox", "local"), ("deliver",)):
         code, _, err = host(*args)
         assert code == 1 and "exam has been started" in err, args
+    assert host("add-material", str(notes))[0] == 1
     ledger = Ledger(host.state / "ledger")
     assert len(ledger.entries("dev_session_started")) == 1
-    assert len(ledger.entries("material_added")) == 2
+    assert len(ledger.entries("material_added")) == 1
 
 
-def test_materials_given_again_are_not_added_twice(host, tmp_path, edit_config):
+def test_materials_are_given_before_development_only(host, tmp_path, edit_config):
     edit_config(lambda c: c["developer"].update(command=["true"]))
     notes = tmp_path / "notes"
     notes.mkdir()
@@ -116,9 +94,14 @@ def test_materials_given_again_are_not_added_twice(host, tmp_path, edit_config):
     assert len(ledger.entries("material_added")) == 1
     assert len(ledger.entries("dev_session_finished")) == 2
     (notes / "a.md").write_text("changed")
-    code, out, _ = host("add-material", str(notes), "--note", "second thoughts")
-    assert code == 0 and json.loads(out)["material"] == "0002-notes"
+    code, _, err = host("add-material", str(notes), "--note", "second thoughts")
+    assert code == 1 and "no longer accepted" in err
+    # a folder not given before is refused and no session is started for it
+    code, _, err = host("develop", "--sandbox", "local", "--materials", str(notes))
+    assert code == 1 and "no longer accepted" in err
     assert host("develop", "--sandbox", "local", "--materials", str(tmp_path / "nope"))[0] == 1
+    assert len(ledger.entries("material_added")) == 1
+    assert len(ledger.entries("dev_session_started")) == 2
 
 
 def test_limits_are_shown_changed_and_recorded(host):

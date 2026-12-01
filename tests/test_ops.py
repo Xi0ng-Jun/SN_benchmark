@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from harness_builder.materials import Materials, Questions
+from harness_builder.materials import Materials
 from harness_builder.ops import OpsServer
 from harness_builder.runs import Runner
 
@@ -15,7 +15,6 @@ def server(open_stub_state, tmp_path):
     ws = tmp_path / "ws"
     ws.mkdir()
     s = OpsServer(runner=Runner(state, "dev", state.scenario.practice),
-                  questions=Questions(state.root / "questions", state.ledger, materials),
                   materials=materials, requests=tmp_path / "ops" / "requests",
                   responses=tmp_path / "ops" / "responses", workspace=ws,
                   view={"records": "/records", "materials": "/materials"}, parallel_runs=1)
@@ -44,7 +43,7 @@ def request(server, op, args=None, rid="r-1", raw=None):
     ("run", {"task": "p1", "version": "v0", "seconds": 0}, "positive"),
     ("run", {"task": "p1", "version": "v0", "seconds": "10"}, "positive"),
     ("deliver", {"version": "v0"}, "MANIFEST"),
-    ("ask", {"question": "?", "why": "", "assumption": "x"}, "non-empty"),
+    ("ask", {"question": "?", "why": "?", "assumption": "x"}, "unknown operation"),
     ("format_disk", {}, "unknown operation"),
 ])
 def test_refusals_are_replied_and_recorded(server, op, args, message):

@@ -6,13 +6,11 @@
 The name ``hb`` is the developer agent's command inside the sandbox (client.py);
 the host side is called ``hb-host`` so the two cannot be confused.
 
+  add-material PATH [--note TEXT]
+                      add a file or folder to the materials; only before the first
+                      development session
   develop [--sandbox container|local] [--materials DIR]...
                       start a development session, or continue with another one
-  questions           list the developer agent's questions and their answers
-  answer ID [TEXT] [--file FILE] [--by NAME]
-                      answer a question; the answer becomes a new material
-  add-material PATH [--note TEXT]
-                      add a file or folder to the materials
   limits [KEY=JSON]...
                       show the limits, or change them in scenario.json (recorded;
                       a running session keeps the limits it started with)
@@ -26,9 +24,9 @@ the host side is called ``hb-host`` so the two cannot be confused.
   verify              check the ledger, the materials and the harness versions
 
 Exit status: 0 done, 1 refused or failed, 2 usage error. While a session runs,
-``questions``, ``answer``, ``add-material``, ``limits``, ``status`` and ``stop`` are
-used from another terminal. Materials and answers must not come from anyone who
-has seen exam tasks, their answers or exam results (rule 5); once an exam has
+``limits``, ``status`` and ``stop`` are used from another terminal. Materials are
+given before development and must not come from anyone who has seen exam tasks,
+their answers or exam results (rule 5); once the first development session has
 started they are no longer accepted.
 """
 from __future__ import annotations
@@ -46,7 +44,7 @@ from .develop import DevSession, SessionRefused, make_sandbox
 from .gateway import Gateway, GatewayError
 from .harness_repo import HarnessError, tree_hash
 from .ledger import LedgerError
-from .materials import Materials, MaterialsError, Questions
+from .materials import Materials, MaterialsError
 from .runs import RunRefused
 from .split_lock import SplitChanged
 from .state import Busy, State, holder, open_state
@@ -76,9 +74,8 @@ def _gateway(state: State) -> Gateway:
     return Gateway.from_scenario(state.scenario, log_path=state.root / REQUEST_LOG)
 
 
-def _materials(state: State) -> tuple[Materials, Questions]:
-    materials = Materials(state.root / "materials", state.ledger)
-    return materials, Questions(state.root / "questions", state.ledger, materials)
+def _materials(state: State) -> Materials:
+    return Materials(state.root / "materials", state.ledger)
 
 
 def _before_exam(state: State, what: str) -> None:
@@ -105,8 +102,9 @@ def _develop(ns) -> int:
             if not Path(folder).is_dir():
                 raise Refused(f"{folder}: not a directory")
             if tree_hash(folder) not in known:  # the same folder given again adds nothing
+                # refused (MaterialsError) once a session has started: nothing is run then
                 known.add(session.materials.add(
-                    folder, note="given when a development session was started")["hash"])
+                    folder, note="given when development was started")["hash"])
         try:
             previous = signal.signal(signal.SIGTERM, _on_term)
         except ValueError:  # not in the main thread
@@ -123,25 +121,8 @@ def _develop(ns) -> int:
     return 0
 
 
-def _questions(ns) -> int:
-    _print(_materials(_open(ns))[1].list())
-    return 0
-
-
-def _answer(ns) -> int:
-    state = _open(ns)
-    _before_exam(state, "answers are no longer accepted")
-    if (ns.text is None) == (ns.file is None):
-        raise Refused("give the answer as TEXT or with --file, not both")
-    text = ns.text if ns.file is None else Path(ns.file).read_text()
-    _print(_materials(state)[1].answer(ns.question_id, text, by=ns.by))
-    return 0
-
-
 def _add_material(ns) -> int:
-    state = _open(ns)
-    _before_exam(state, "materials are no longer accepted")
-    _print(_materials(state)[0].add(ns.path, note=ns.note))
+    _print(_materials(_open(ns)).add(ns.path, note=ns.note))
     return 0
 
 
@@ -197,7 +178,6 @@ def _status(ns) -> int:
     _print({"in_use": holder(state.root), "ledger": r["ledger"],
             "materials_problems": r["materials_problems"],
             "development": r["development"], "costs": r["costs"],
-            "questions": _materials(state)[1].list(),
             "delivery": {**r["delivery"], "delivered": delivered and {
                 k: v for k, v in delivered.items() if k != "manifest"}},
             "exams": [{k: x[k] for k in ("exam", "status", "objects", "results")}
@@ -240,7 +220,7 @@ def _report(ns) -> int:
 def _verify(ns) -> int:
     state = _open(ns)  # a ledger that does not verify stops here
     problems = {"ledger": state.ledger.verify(),
-                "materials": _materials(state)[0].verify(),
+                "materials": _materials(state).verify(),
                 "harness_versions": [f"{v['version']}: does not match its recorded hash"
                                      for v in state.repo.versions()
                                      if not state.repo.verify(v["version"])]}
@@ -266,14 +246,10 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--sandbox", choices=("container", "local"), default="container",
                    help="'local' gives no isolation and is for tests only")
     c.add_argument("--materials", action="append", default=[], metavar="DIR",
-                   help="a folder to add to the materials first (skipped if already added)")
-    command("questions", _questions, "list questions and answers")
-    c = command("answer", _answer, "answer a question")
-    c.add_argument("question_id")
-    c.add_argument("text", nargs="?")
-    c.add_argument("--file", help="read the answer from this file")
-    c.add_argument("--by", default="researcher", help="who answers")
-    c = command("add-material", _add_material, "add a file or folder to the materials")
+                   help="a folder to add to the materials first (skipped if already added; "
+                        "refused once a session has been started)")
+    c = command("add-material", _add_material,
+                "add a file or folder to the materials (before development only)")
     c.add_argument("path")
     c.add_argument("--note", default="")
     c = command("limits", _limits, "show or change the limits")

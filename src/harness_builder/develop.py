@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from .harness_repo import make_read_only, remove_tree
-from .materials import Materials, Questions
+from .materials import Materials
 from .ops import OpsServer
 from .runs import Runner, result_dict
 from .sandbox import ContainerSandbox, Layout, LocalSandbox, install_bin
@@ -39,8 +39,8 @@ the result with the general agent as it was. Your cost is model tokens and time.
 
 # What you have
 
-- {materials}: material from the researcher, in numbered folders; answers to your
-  questions arrive here as new folders. Read-only.
+- {materials}: material from the researcher, in numbered folders. Read-only.
+  It is complete: nothing is added after you start, and nobody answers questions.
 - {tasks}: the practice tasks ({practice}), one folder each, possibly with
   reference answers. Read-only. The exam tasks are not here and never will be.
 - {records}: every run, scoring and environment command you asked for, complete:
@@ -63,9 +63,8 @@ Operations (`hb --help` for details); every reply is JSON:
 - `hb enter [--work DIR] TASK -- COMMAND` — run a command in a practice task's
   environment without starting an agent; DIR (default {workspace}/enter/TASK) is
   the exchange directory. No model.
-- `hb ask --question Q --why W --assumption A` — ask the researcher.
 - `hb deliver [--version V]` — name the delivery. The last one named counts.
-- `hb status` — budget used and left, time left, versions, questions, deliveries
+- `hb status` — budget used and left, time left, versions, materials, deliveries
   and the result of each delivery check.
 
 The scoring output is given to you exactly as the official scoring wrote it;
@@ -86,20 +85,13 @@ A harness folder with two things at its top level:
    HB_MODEL_URL, HB_MODEL_KEY and HB_MODEL set (only that model is allowed).
    From then on, what happens is decided by what is in the folder.
 2. `MANIFEST.md`: in plain words, each part of the folder: what it does; why it
-   was added (which material, which answer, or what you saw in which run); what
+   was added (which material, or what you saw in which run); what
    would happen without it.
 
 Before the exam the delivered version is tried once on a practice task in a fresh
 environment; anything that only works inside this sandbox will fail there. If the
 trial fails the delivery is sent back: `hb status` shows why and where its records
 are, and you may deliver again.
-
-# Asking
-
-Ask when something is not in the materials and you cannot find it out by runs,
-or when it needs a decision by someone entitled to make it. Say what you ask, why
-you cannot settle it yourself, and what you assume until answered. Asking does not
-block: carry on under your assumption.
 
 # Restarts
 
@@ -151,7 +143,6 @@ class DevSession:
         self.state, self.gateway, self.sandbox = state, gateway, sandbox
         self.scenario = state.scenario
         self.materials = Materials(state.root / "materials", state.ledger)
-        self.questions = Questions(state.root / "questions", state.ledger, self.materials)
         self.command = list(command or self.scenario.developer["command"])
 
     def layout(self) -> Layout:
@@ -240,7 +231,7 @@ class DevSession:
                                  "remaining_seconds": None if remaining is None
                                  else round(remaining - this, 1)}}
 
-        ops = OpsServer(runner=runner, questions=self.questions, materials=self.materials,
+        ops = OpsServer(runner=runner, materials=self.materials,
                         requests=lay.requests, responses=lay.responses,
                         workspace=lay.workspace, view=self.sandbox.view(lay),
                         parallel_runs=lim["parallel_runs"], status_extra=time_status)

@@ -2,7 +2,7 @@
 
 Runs inside the sandbox (copied into the workspace by the test). It changes one
 thing in the harness, runs (once with a shorter time limit), scores, enters an
-environment, asks a question, waits for the answer, and delivers; it also tries
+environment, reads the materials listed by status, and delivers; it also tries
 things that must fail. Every step is written to $HB_WORKSPACE/dev-log.json; the
 exit status is 0 only if every step went as expected. Standard library only,
 old-Python-friendly syntax.
@@ -112,22 +112,16 @@ def main():
     stdout = out.get("result", {}).get("stdout", "")
     step("enter p1", code == 0 and '"color": "red"' in stdout, code=code, reply=out)
 
-    code, out = hb("ask", "--question", "Which answer format is preferred?",
-                   "--why", "The materials do not say.", "--assumption", "JSON as in the task.")
-    qid = out.get("result", {}).get("id")
-    step("ask", code == 0 and qid, code=code, reply=out)
-
-    answer_text = None
-    deadline = time.time() + 60
-    while time.time() < deadline and answer_text is None:
-        code, out = hb("status")
-        for q in out.get("result", {}).get("questions", []):
-            if q.get("id") == qid and q.get("answers"):
-                with open(os.path.join(q["answers"][0], "answer.md")) as f:
-                    answer_text = f.read()
-        time.sleep(0.5)
-    step("answer arrived", answer_text is not None and "keep JSON" in answer_text,
-         answer=answer_text)
+    code, out = hb("status")
+    listed = out.get("result", {}).get("materials", [])
+    note = None
+    if len(listed) == 1:
+        with open(os.path.join(listed[0], "README.md")) as f:
+            note = f.read()
+    step("materials listed", code == 0 and note is not None and "JSON" in note,
+         code=code, materials=listed)
+    code, out = hb("ask", "--question", "?", "--why", "?", "--assumption", "?")
+    step("no question channel", code == 2, code=code, reply=out)
 
     code, out = hb("deliver")
     step("deliver", code == 0 and out.get("result", {}).get("version"), code=code, reply=out)

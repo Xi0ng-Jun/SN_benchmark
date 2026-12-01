@@ -96,10 +96,10 @@ def test_every_number_in_the_report_is_in_the_records(course):
     # the development process
     d = r["development"]
     assert {k: d[k]["count"] for k in ("sessions", "runs", "runs_refused", "runs_aborted",
-                                       "scorings", "environment_commands", "questions",
-                                       "answers", "materials_added")} == {
+                                       "scorings", "environment_commands",
+                                       "materials_added")} == {
         "sessions": 1, "runs": 3, "runs_refused": 0, "runs_aborted": 0, "scorings": 2,
-        "environment_commands": 1, "questions": 1, "answers": 1, "materials_added": 2}
+        "environment_commands": 1, "materials_added": 1}
     assert d["sessions"]["seconds"] == entries[d["sessions"]["records"][0]]["data"]["seconds"]
     assert d["scenario_changes"] == [] and d["invalid_runs"] == []
 

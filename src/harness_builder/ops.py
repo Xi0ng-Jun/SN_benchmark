@@ -16,7 +16,7 @@ import traceback
 from pathlib import Path
 
 from .harness_repo import HarnessError
-from .materials import MaterialsError, Materials, Questions
+from .materials import MaterialsError, Materials
 from .runs import Runner, RunRefused
 from .scenario import ScenarioError
 
@@ -49,13 +49,13 @@ def _small_files(d: Path) -> dict:
 
 
 class OpsServer:
-    def __init__(self, *, runner: Runner, questions: Questions, materials: Materials,
+    def __init__(self, *, runner: Runner, materials: Materials,
                  requests: Path, responses: Path, workspace: Path, view: dict,
                  parallel_runs: int, status_extra=None):
         self.runner = runner
         self.state = runner.state
         self.ledger = runner.ledger
-        self.questions, self.materials = questions, materials
+        self.materials = materials
         self.requests, self.responses = Path(requests), Path(responses)
         self.workspace = Path(workspace).resolve()
         self.view = view  # sandbox-side paths: records, versions, materials, workspace
@@ -201,10 +201,6 @@ class OpsServer:
                 "stderr": _clip((d / "enter.stderr").read_text(errors="replace")),
                 "enter_dir": self._view("records", "enters", record["enter"])}
 
-    def _op_ask(self, args) -> dict:
-        return self.questions.ask(args.get("question"), args.get("why"),
-                                  args.get("assumption"))
-
     def _op_deliver(self, args) -> dict:
         version = self._version(args)
         if not (self.state.repo.path(version) / "MANIFEST.md").is_file():
@@ -230,8 +226,6 @@ class OpsServer:
             "versions": self.state.repo.versions(),
             "budget": {"caps": caps, "used": used,
                        "remaining": {k: cap - used.get(k, 0) for k, cap in caps.items()}},
-            "questions": [{**q, "answers": [self._view("materials", m) for m in q["answers"]]}
-                          for q in self.questions.list()],
             "materials": [self._view("materials", m["material"])
                           for m in self.materials.entries()],
             "delivered": delivered["data"] if delivered else None,

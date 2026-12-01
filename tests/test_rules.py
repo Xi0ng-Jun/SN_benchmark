@@ -65,7 +65,9 @@ def test_rule_1_sandbox_gets_no_exam_task_and_no_network(state, designate, make_
     runner.run("p1", designate(state, make_harness("correct"))["version"])
     delivery.check(state, gw)
     session = DevSession(state, gw, LocalSandbox())
-    session.materials.add_text("note", "note.md", "Answers are JSON objects.")
+    note = state.root.parent / "note.md"
+    note.write_text("Answers are JSON objects.")
+    session.materials.add(note, name="note")
     lay = session.prepare()
     sandbox = ContainerSandbox("some-image")
     argv = sandbox.docker_argv(lay, ["true"], [], "name")
@@ -212,7 +214,9 @@ def test_rule_5_changed_material_is_found(state, tmp_path):
     notes.mkdir()
     (notes / "a.md").write_text("the units are millimetres")
     materials.add(notes)
-    materials.add_text("tip", "tip.md", "check the units")
+    tip_src = tmp_path / "tip.md"
+    tip_src.write_text("check the units")
+    materials.add(tip_src, name="tip")
     assert materials.verify() == []
     stored = materials.root / "0001-notes" / "a.md"
     assert not os.access(stored, os.W_OK)

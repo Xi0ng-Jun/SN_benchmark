@@ -18,8 +18,8 @@ continues an interrupted sitting. One run that breaks does not stop the others; 
 SIGTERM lets the runs under way finish and starts no new one.
 
 This is not the final exam: nothing here freezes a delivery, and the researcher sees exam
-results before development has ended. Nobody who has seen them may answer the developer
-agent's questions or add materials afterwards (rule 5).
+results before development has ended. Nobody who has seen them may give materials to a
+later development (rule 5).
 
 ``--show`` prints what is on record so far and starts nothing.
 """

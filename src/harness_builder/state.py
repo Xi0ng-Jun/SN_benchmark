@@ -6,7 +6,7 @@ on record), and stores the initial harness as version v0 the first time.
 
 A development session, a delivery check and an exam each hold the state directory
 for themselves while they last (``exclusive``); commands that only add a record
-(an answer, a material) do not need it.
+(a material) do not need it.
 """
 from __future__ import annotations
 

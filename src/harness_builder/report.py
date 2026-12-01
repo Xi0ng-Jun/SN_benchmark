@@ -173,8 +173,6 @@ def build(state: State) -> dict:
             "runs_aborted": _count(of("run_aborted", DEV_AREA)),
             "scorings": _count(of("score_finished", DEV_AREA)),
             "environment_commands": _count(of("enter_finished", DEV_AREA)),
-            "questions": _count(of("question")),
-            "answers": _count(of("answer")),
             "materials_added": _count(of("material_added")),
             "scenario_changes": _scenario_changes(of("scenario")),
             "stops_requested": _count(of("stop_requested")),
@@ -289,7 +287,6 @@ def render(r: dict) -> str:
     for label, key in (("Runs", "runs"), ("Runs refused", "runs_refused"),
                        ("Runs aborted", "runs_aborted"), ("Scorings", "scorings"),
                        ("Environment commands", "environment_commands"),
-                       ("Questions", "questions"), ("Answers", "answers"),
                        ("Additions to the materials", "materials_added"),
                        ("Stops requested", "stops_requested"),
                        ("Runs whose invalid-run check itself failed", "invalid_checks_failed")):

@@ -1,19 +1,21 @@
-"""The materials folder and the question channel (rule 5).
+"""The materials folder (rule 5).
 
 Every addition becomes its own numbered, read-only subdirectory ``NNNN-<name>``
 whose tree hash is on the ledger; nothing is ever changed or merged, so ``verify``
-can find any edit, removal or unrecorded addition. Questions from the developer
-agent are archived as they came; an answer is added as a new material.
+can find any edit, removal or unrecorded addition.
+
+Materials are given before development: once the first development session has
+started (``dev_session_started`` is on the ledger) nothing more is accepted, also
+not between sessions.
 """
 from __future__ import annotations
 
-import json
 import re
 import shutil
 from pathlib import Path
 
 from .harness_repo import make_read_only, tree_hash
-from .ledger import Ledger, now
+from .ledger import Ledger
 
 
 class MaterialsError(Exception):
@@ -47,8 +49,14 @@ class Materials:
         self.ledger.append("material_added", **entry)
         return entry
 
+    def locked(self) -> bool:
+        """True once development has started; from then on nothing is added."""
+        return self.ledger.last("dev_session_started") is not None
+
     def add(self, src: str | Path, note: str = "", name: str | None = None) -> dict:
         """Add a copy of a file or directory as a new material."""
+        if self.locked():
+            raise MaterialsError("development has started; materials are no longer accepted")
         src = Path(src)
         if not src.exists():
             raise MaterialsError(f"{src}: not found")
@@ -58,11 +66,6 @@ class Materials:
         else:
             shutil.copy2(src, d / src.name)
         return self._record(d, note, str(src.absolute()))
-
-    def add_text(self, name: str, filename: str, text: str, note: str = "") -> dict:
-        d = self._new_dir(name)
-        (d / filename).write_text(text)
-        return self._record(d, note, "text")
 
     def entries(self) -> list[dict]:
         return [e["data"] for e in self.ledger.entries("material_added")]
@@ -82,51 +85,3 @@ class Materials:
                 problems.append(f"{d.name}: not on record")
         return problems
 
-
-class Questions:
-    def __init__(self, root: str | Path, ledger: Ledger, materials: Materials):
-        self.root = Path(root)
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.ledger = ledger
-        self.materials = materials
-
-    def ask(self, question: str, why: str, assumption: str) -> dict:
-        fields = {"question": question, "why": why, "assumption": assumption}
-        for k, v in fields.items():
-            if not isinstance(v, str) or not v.strip():
-                raise MaterialsError(f"a question needs a non-empty {k!r}")
-        n = sum(1 for _ in self.root.glob("q*.json")) + 1
-        while True:
-            qid = f"q{n:04d}"
-            try:
-                with open(self.root / f"{qid}.json", "x") as f:
-                    q = {"id": qid, **fields, "asked": now()}
-                    json.dump(q, f, indent=1)
-                break
-            except FileExistsError:
-                n += 1
-        self.ledger.append("question", **q)
-        return q
-
-    def answer(self, qid: str, text: str, by: str = "researcher") -> dict:
-        path = self.root / f"{qid}.json"
-        if not re.fullmatch(r"q\d+", qid) or not path.is_file():
-            raise MaterialsError(f"no question {qid!r}")
-        q = json.loads(path.read_text())
-        body = (f"# Answer to {qid}\n\nQuestion: {q['question']}\n\n"
-                f"Answered by: {by}\n\n{text.rstrip()}\n")
-        m = self.materials.add_text(f"answer-{qid}", "answer.md", body,
-                                    note=f"answer to {qid} by {by}")
-        self.ledger.append("answer", question=qid, material=m["material"], by=by)
-        return m
-
-    def list(self) -> list[dict]:
-        answers: dict[str, list[str]] = {}
-        for e in self.ledger.entries("answer"):
-            answers.setdefault(e["data"]["question"], []).append(e["data"]["material"])
-        out = []
-        for e in self.ledger.entries("question"):
-            q = dict(e["data"])
-            q["answers"] = answers.get(q["id"], [])
-            out.append(q)
-        return out
