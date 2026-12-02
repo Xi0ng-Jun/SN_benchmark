@@ -5,7 +5,8 @@ import math
 from pathlib import Path
 import sys
 
-MODEL = 'deepseek-v4-1-flash'
+MODEL = Path(__file__).with_name('solver-deployment.txt').read_text().strip()
+FAMILY = 'deepseek-v4-1-flash'
 STEPS = ('enter', 'score_empty', 'run_initial', 'score_again', 'sandbox')
 ISOLATION = ('network_none', 'not_privileged', 'required_mounts_readonly', 'only_expected_mounts')
 
@@ -61,6 +62,7 @@ def summarize(root):
         p = g.get('params') or {}
         return (p.get('model') == MODEL and (p.get('thinking') or {}).get('type') == 'enabled'
                 and (p.get('output_config') or {}).get('effort') == 'max')
+    response_models = usage.get('response_models') or []
     requests = usage.get('requests', 0)
     gds = out / 'submission/layout.gds'
     nbytes = gds.stat().st_size if gds.resolve() == gds and gds.is_file() else 0
@@ -70,14 +72,15 @@ def summarize(root):
     checks = {'five_steps': report.get('ok') is True and all(passed_steps.values()),
               'solver_isolation': all(iso.get(k) is True for k in ISOLATION),
               'fixed_requests': bool(groups and requests and sum(g['requests'] for g in groups) == requests and all(map(fixed, groups))),
-              'response_model_matches': usage.get('response_models') == [MODEL],
+              'response_model_matches': response_models in ([MODEL], [FAMILY]),
               'clean_gateway': usage.get('upstream_errors') == 0 and not usage.get('refused') and usage.get('in_flight_at_close') == 0,
               'completed_tool_pair': pairs > 0, 'completed_solver': meta.get('agent_started') is True and meta.get('dsh_completed') is True and final,
               'collected_nonempty_gds': meta.get('submission_present') is True and nbytes > 0,
               'official_score': numeric and metrics.get('evaluation_error') is not True and metrics.get('status') not in ('tool_error', 'interrupted'),
               'repeat_score_matches': steps.get('score_again', {}).get('same_score') is True}
     return {'status': 'PASS' if all(checks.values()) else 'NOT_VERIFIED', 'checks': checks,
-            'steps': passed_steps, 'requests': requests, 'upstream_errors': usage.get('upstream_errors'),
+            'steps': passed_steps, 'expected_request_model': MODEL,
+            'response_models': response_models, 'requests': requests, 'upstream_errors': usage.get('upstream_errors'),
             'completed_tool_pairs': pairs, 'timed_out': meta.get('timed_out'), 'gds_bytes': nbytes,
             'official_score': score if numeric else None}
 

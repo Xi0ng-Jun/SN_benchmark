@@ -18,7 +18,7 @@ PROMPT = 'Read probe.txt with the read tool. This is a local routing test.\n'
 ROUTE = Path(__file__).resolve().parent
 
 
-def stream(tool, text, *, tool_name='read', call_id='probe-read', arguments=None):
+def stream(tool, text, *, model=MODEL, tool_name='read', call_id='probe-read', arguments=None):
     def event(kind, **fields):
         obj = {'type': kind, **fields}
         return f'event: {kind}\ndata: {json.dumps(obj)}\n\n'
@@ -29,7 +29,7 @@ def stream(tool, text, *, tool_name='read', call_id='probe-read', arguments=None
         {'file_path': 'probe.txt'} if arguments is None else arguments)}
              if tool else {'type': 'text_delta', 'text': text})
     return ''.join([
-        event('message_start', message={'id': 'probe-msg', 'role': 'assistant', 'model': MODEL,
+        event('message_start', message={'id': 'probe-msg', 'role': 'assistant', 'model': model,
               'type': 'message', 'content': [], 'usage': {'input_tokens': 1, 'output_tokens': 1}}),
         event('content_block_start', index=0, content_block=content),
         event('content_block_delta', index=0, delta=delta), event('content_block_stop', index=0),
@@ -38,7 +38,7 @@ def stream(tool, text, *, tool_name='read', call_id='probe-read', arguments=None
     ]).encode()
 
 
-def check(product, harness=None, hb_gateway=False):
+def check(product, harness=None, hb_gateway=False, model=MODEL):
     requests = []
     nonce = secrets.token_hex(16)
 
@@ -63,7 +63,7 @@ def check(product, harness=None, hb_gateway=False):
             if len(requests) > 5 or self.path != '/v1/messages':
                 self.send_error(400)
                 return
-            data = stream(bool(tools) and not has_result, 'route-probe-completed')
+            data = stream(bool(tools) and not has_result, 'route-probe-completed', model=model)
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Content-Length', str(len(data)))
@@ -77,9 +77,9 @@ def check(product, harness=None, hb_gateway=False):
         home = Path(tmp) / 'home'
         home.mkdir()
         env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': str(home), 'TMPDIR': tmp,
-               'PYTHONDONTWRITEBYTECODE': '1', 'LANG': 'C.UTF-8',
+               'PYTHONDONTWRITEBYTECODE': '1', 'NODE_OPTIONS': '--max-old-space-size=256', 'LANG': 'C.UTF-8',
                'HB_MODEL_URL': f'http://127.0.0.1:{server.server_port}', 'HB_MODEL_KEY': KEY,
-               'HB_MODEL': MODEL, 'HB_SETTING_REASONING_EFFORT': 'max',
+               'HB_MODEL': model, 'HB_SETTING_REASONING_EFFORT': 'max',
                # Do not use operator proxies for loopback; fail any proxy-aware external request.
                'HTTPS_PROXY': 'http://127.0.0.1:1', 'HTTP_PROXY': 'http://127.0.0.1:1',
                'NO_PROXY': 'localhost,127.0.0.1'}
@@ -91,7 +91,7 @@ def check(product, harness=None, hb_gateway=False):
             from harness_builder.gateway import Gateway
             gw = Gateway(upstream_url=env['HB_MODEL_URL'], upstream_key=KEY).start()
             env['HB_MODEL_URL'] = gw.url
-            env['HB_MODEL_KEY'] = gw.issue('offline-probe', 'offline', MODEL)
+            env['HB_MODEL_KEY'] = gw.issue('offline-probe', 'offline', model)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
@@ -113,7 +113,7 @@ def check(product, harness=None, hb_gateway=False):
         checks = {
             'exit_zero': proc.returncode == 0,
             'expected_route_auth_model_effort_all_requests': bool(requests) and all(
-                r['path'] == '/v1/messages' and r['x_api_key_matches'] and r['params']['model'] == MODEL
+                r['path'] == '/v1/messages' and r['x_api_key_matches'] and r['params']['model'] == model
                 and r['params'].get('output_config') == {'effort': 'max'}
                 and r['params'].get('thinking') == {'type': 'enabled'}
                 and r['params'].get('max_tokens') == 256000 and r['params'].get('stream') is True
@@ -128,7 +128,7 @@ def check(product, harness=None, hb_gateway=False):
         }
         if usage is not None:
             checks['hb_accounting'] = (usage['requests'] == 2 and usage['upstream_errors'] == 0
-                                      and usage['response_models'] == [MODEL] and not usage['refused']
+                                      and usage['response_models'] == [model] and not usage['refused']
                                       and usage['request_params'] == [{'params': requests[0]['params'], 'requests': 2}])
         print(json.dumps({'product': product, 'hb_usage': usage, 'checks': checks, 'requests': requests,
                           'event_types': [e['type'] for e in events], 'exit_code': proc.returncode,
@@ -141,5 +141,6 @@ if __name__ == '__main__':
     parser.add_argument('--product', default=PRODUCT, help='absolute installed or snapshot DSH executable')
     parser.add_argument('--harness', help='harness directory containing exported product/')
     parser.add_argument('--hb-gateway', action='store_true', help='insert real HB gateway before offline stub')
+    parser.add_argument('--model', default=MODEL, help='exact deployment ID to exercise')
     args = parser.parse_args()
-    sys.exit(0 if check(str(Path(args.product).resolve(strict=True)), args.harness, args.hb_gateway) else 1)
+    sys.exit(0 if check(str(Path(args.product).resolve(strict=True)), args.harness, args.hb_gateway, args.model) else 1)

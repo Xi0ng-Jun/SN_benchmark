@@ -27,6 +27,7 @@ def site(tmp_path):
     e = code / 'experiments/alw-dsh'
     e.mkdir(parents=True)
     shutil.copy2(ENTRY, e / ENTRY.name)
+    shutil.copy2(ENTRY.with_name('solver-deployment.txt'), e)
     for f in ('product/source-lock.json', 'product/stage-image.sh', 'route/probe.py', 'route/plugin-probe.py'):
         write(e / f)
     write(e / 'v0/start', executable=True)
@@ -94,8 +95,9 @@ def test_offline_plugin_failure_blocks_online_and_evidence(site, tmp_path):
     assert not (dest / 'check.json').exists() and not (dest / 'evidence.json').exists()
     trace = (tmp_path / 'docker-trace').read_text()
     assert 'build --pull=false --network=none' in trace
-    assert '/probe/probe.py --harness /input --hb-gateway' in trace
-    assert '/probe/plugin-probe.py --harness /input' in trace and TOKEN not in trace
+    dep = 'ExternalAPI-Physical-Design-deepseek-v4-1-flash-volcengine-public'
+    assert f'/probe/probe.py --harness /input --hb-gateway --model {dep}' in trace
+    assert f'/probe/plugin-probe.py --harness /input --model {dep}' in trace and TOKEN not in trace
 
 
 def test_online_failure_still_generates_evidence(site, tmp_path):

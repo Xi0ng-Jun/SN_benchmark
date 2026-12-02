@@ -18,6 +18,6 @@ docker pull node:24.20.0-bookworm-slim
 
 默认只有临时 Node 容器中的 npm 下载需要公网：校验 `@deepseek-ai/dsh@0.2.2-rc.3` tarball SHA-512，在本次 `R/npm` 安装，容器不挂操作者的 HOME 或旧项目。断网环境可先设 `CLI=/绝对路径/lib/node_modules/@deepseek-ai/dsh`，只读复用可信、同平台、独立 global-style 安装（不是 `dsh` 可执行文件、HOME 或 profile）；仍要预载两个基础镜像。CLI pin 不等于完整依赖锁，重放须保留实际 `context/runtime.tar`、其 SHA-256 和镜像 ID。
 
-**执行与判断。** 入口离线 stage、真实 build 并在目标镜像做源码探针；随后用 `--network none` 运行路由、插件两个探针。全部通过才准入 OTA-5T 单道练习：入环境 → 空提交官方评分 → v0 运行及评分 → 同一提交重评 → 开发沙箱检查。模型固定 `deepseek-v4-1-flash`、thinking 开启、effort=max；`--seconds 1800` 是 run 上限（含 900 秒预留），不是整次验收时限。失败即停，不降参，不自动重试。
+**执行与判断。** 入口离线 stage、真实 build 并在目标镜像做源码探针；随后用 `--network none` 运行路由、插件两个探针。全部通过才准入 OTA-5T 单道练习：入环境 → 空提交官方评分 → v0 运行及评分 → 同一提交重评 → 开发沙箱检查。请求模型固定为旧 ALW 场景使用的站点部署名（见 `solver-deployment.txt`），不使用族名 `deepseek-v4-1-flash` 发请求。两项离线探针也检查该部署名。报告区分请求和响应：响应只接受单一部署名或单一对应族名，空、混合或无关 ID 不通过。thinking 开启、effort=max；`--seconds 1800` 是 run 上限（含 900 秒预留），不是整次验收时限。失败即停，不降参，不自动重试。
 
 先看 `R/phase`；构建、两个探针、正式 check 各有私有日志。在线步骤即使失败也会尝试生成 `R/evidence.json`。以最终退出码和报告判断，不以非零分或单独 `check.json.ok` 判断。没有真 GDS 就不声称已证实收卷；若检查不完整，保留目录并停在一题。不要分享原始 `state/`、NDJSON 或完整日志；只分享审阅过的脱敏报告。重新尝试必须使用新的 `R`。

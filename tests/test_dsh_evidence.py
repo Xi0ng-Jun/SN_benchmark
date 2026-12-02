@@ -27,7 +27,14 @@ def test_one_task_evidence(tmp_path):
     put(trace, '\n'.join(map(json.dumps, events)))
     put(out / 'submission/layout.gds', 'nonempty fixture')
     assert get()['status'] == 'PASS' and 'SECRET' not in json.dumps(get())
-    put(run / 'usage.json', usage | dict(response_models=['other']))
+    short = e['FAMILY']
+    put(run / 'usage.json', usage | dict(response_models=[short]))
+    assert get()['status'] == 'PASS' and get()['response_models'] == [short]
+    put(run / 'usage.json', usage | dict(request_params=[dict(params=params | {'model': short}, requests=2)]))
+    assert not get()['checks']['fixed_requests']
+    for names in ([], [model, short], ['other']):
+        put(run / 'usage.json', usage | dict(response_models=names))
+        assert not get()['checks']['response_model_matches']
     put(out / 'submission/layout.gds', '')
     events[1]['callId'] = 'b'; put(trace, '\n'.join(map(json.dumps, events)))
     r = get(); assert r['status'] == 'NOT_VERIFIED'

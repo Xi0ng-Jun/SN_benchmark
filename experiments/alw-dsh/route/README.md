@@ -32,6 +32,8 @@ PYTHONPATH=src python3 -B experiments/alw-dsh/route/probe.py --harness /path/to/
 - 生产运行的 DSH_HOME 在 disposable 容器内保留；需要持久化 stdout/stderr 应由调用方重定向并限制访问。进程工具和本地日志可以接触题面/文件/环境变量，不应向容器注入真实上游秘钥；仅注入限额的网关 token。`danger-full-access` 不是安全沙箱，隔离及出口约束由外层容器负责。
 - 本机 npm 实测不证明服务器源码快照、网关、实际模型、额外工具或 benchmark 均可工作；需对目标快照再跑本 probe，并对真实受控网关做单题准入。若拒绝 256000 或上述 Messages 字段，应单独报告；不应静默更换协议、模型、cap 或 effort。
 
+两个离线 probe 都支持 `--model "$DEPLOYMENT"`：原样用于 HB 准入、启动 DSH、检查上行请求和模拟下行模型名。缺省短名仅用于夹具，不是站点部署名。已在本机用 `ExternalAPI-Physical-Design-deepseek-v4-1-flash-volcengine-public`、同版本源码快照和 256 MiB Node heap 实测：普通 probe 2 次请求，插件挂载、冷重播和移除三阶段各 2 次，全部保持完整部署名、`stream=true`、`max_tokens=256000`、thinking enabled、effort max。未访问真实上游；服务端真实 `response_model` 是否使用同名，须独立核实。
+
 ## 可选快照扩展（研究者验收）
 
 启动器只从 `$HB_HARNESS/plugins/cordis.patch.json` 发现可选扩展。不提供这个文件时，工具集不变；`v0/` 不含扩展样例。文件采用原生 Cordis patch 的 JSON 子集：顶层列表，每项只有 `insert` 列表；每行只有 `id`（唯一的 `hb-local-*`）、`name`（例如 `./sub/name.mjs`）及可选对象 `config`。入口必须是 `plugins/` 内的普通文件，不接受链接、包名、绝对路径或向上寻址。支持无安装的 ESM、Node 内置模块和快照内相对导入。DSH 原生解释 patch 和执行插件，启动器不模拟工具。模型路由 overlay 总是最后应用；模型/网关设置仍由研究者和外层网关核验。插件是进程内可执行代码，格式校验不是安全沙箱；只允许在宿主测试可信快照。

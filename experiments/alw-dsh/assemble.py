@@ -20,7 +20,7 @@ def main():
     parser.add_argument('--product', type=Path, required=True, help='clean exported DSH product directory')
     parser.add_argument('--solver-image', required=True, help='ALW base plus frozen DSH runtime')
     parser.add_argument('--alw-repo', required=True)
-    parser.add_argument('--solver-model', default='deepseek-v4-1-flash')
+    parser.add_argument('--solver-model', default=(HERE / 'solver-deployment.txt').read_text().strip())
     parser.add_argument('--developer-python', help='original developer image interpreter path')
     args = parser.parse_args()
     product, dest = args.product.resolve(strict=True), args.dest.resolve()

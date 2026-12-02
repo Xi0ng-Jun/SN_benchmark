@@ -47,7 +47,10 @@ if [[ $# = 1 ]]; then R=$base/$(basename "$1"); mkdir -m 700 -- "$R"; else R=$(m
 printf 'R=%s\n' "$R"
 phase() { printf '%s\n' "$1" > "$R/phase"; printf '[server-check] %s\n' "$1" >&2; }
 trap 'rc=$?; if ((rc)); then printf "STOP (exit %s): see %s/phase and private logs; no automatic retry.\n" "$rc" "$R" >&2; fi' EXIT
+# Exact deployment used by the control ALW scenario. The family name is not this site's API route.
+read -r DEPLOYMENT < "$E/solver-deployment.txt"
 phase site-preflight
+printf 'Solver deployment: %s\n' "$DEPLOYMENT"
 for p in docker harbor alw; do command -v "$p" >/dev/null || die "$p unavailable"; done
 if [[ -n ${HB_PYTHON:-} ]]; then candidates=("$HB_PYTHON"); else
   candidates=("$old_root/.venv/bin/python3" "$(dirname "$(command -v harbor)")/python3" python3.12 python3)
@@ -111,13 +114,13 @@ docker image inspect --format '{{.Id}}' "$IMG" > "$R/solver-image.id"
 phase assemble-fresh-scenario
 S=$R/scenario
 python3 -B "$E/assemble.py" "$S" --product "$R/context/check-product" --solver-image "$IMG" \
-  --alw-repo "$ALW_REPO" > "$R/assemble.log" 2>&1
+  --alw-repo "$ALW_REPO" --solver-model "$DEPLOYMENT" > "$R/assemble.log" 2>&1
 probe=(docker run --rm --pull=never --network none --entrypoint python3 -e PYTHONPATH=/hb-src
        -v "$ROOT/src:/hb-src:ro" -v "$E/route:/probe:ro" -v "$S/harness:/input:ro" "$IMG" -B)
 phase offline-route
-"${probe[@]}" /probe/probe.py --harness /input --hb-gateway > "$R/offline-route.json" 2> "$R/route.log"
+"${probe[@]}" /probe/probe.py --harness /input --hb-gateway --model "$DEPLOYMENT" > "$R/offline-route.json" 2> "$R/route.log"
 phase offline-plugin
-"${probe[@]}" /probe/plugin-probe.py --harness /input > "$R/offline-plugin.json" 2> "$R/plugin.log"
+"${probe[@]}" /probe/plugin-probe.py --harness /input --model "$DEPLOYMENT" > "$R/offline-plugin.json" 2> "$R/plugin.log"
 phase one-online-practice-check
 # Only this invocation receives the site credentials. Never print command/environment values.
 check_rc=0

@@ -54,6 +54,7 @@ def test_assemble_keeps_solver_separate_from_developer_and_verifier(tmp_path):
     env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH'])
     subprocess.run(cmd, check=True, env=env)
     s = json.loads((dest / 'scenario.json').read_text())
+    assert s['models']['solver'] == 'ExternalAPI-Physical-Design-deepseek-v4-1-flash-volcengine-public'
     assert s['developer']['image'] == facts['site']['agent_image']
     assert json.loads((dest / 'site.json').read_text())['agent_image'] == 'dsh-fixture'
     assert set(x.name for x in (dest / 'tasks').iterdir()) == set(facts['practice'])

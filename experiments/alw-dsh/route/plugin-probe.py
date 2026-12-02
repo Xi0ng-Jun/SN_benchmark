@@ -21,8 +21,6 @@ from probe import MODEL, ROUTE, stream
 TOOL = 'hb_probe_sample'
 CALL = 'sample-call'
 FINAL = 'probe finished'
-PARAMS = dict(model=MODEL, stream=True, max_tokens=256000, thinking={'type': 'enabled'},
-              output_config={'effort': 'max'})
 PLUGIN = '''import { readFile } from 'node:fs/promises'
 export const inject = ['tools']
 export function apply(ctx) {
@@ -64,7 +62,8 @@ def product_entry(product, tmp):
     return entry, 'host /usr/bin/node + run.mjs + DSH ' + manifest['version']
 
 
-def run(entry, snapshot, tmp, phase):
+def run(entry, snapshot, tmp, phase, params):
+    model = params['model']
     active = phase != 'removed'
     root = tmp / phase
     home, work = root / 'home', root / 'work'
@@ -100,7 +99,7 @@ def run(entry, snapshot, tmp, phase):
             # Force the very same tool_use after removal as a negative execution control.
             if len(rows) > 2:
                 self.send_error(400); return
-            data = stream(len(rows) == 1, FINAL, tool_name=TOOL, call_id=CALL, arguments={})
+            data = stream(len(rows) == 1, FINAL, model=model, tool_name=TOOL, call_id=CALL, arguments={})
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Content-Length', str(len(data)))
@@ -110,10 +109,10 @@ def run(entry, snapshot, tmp, phase):
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         gw = Gateway(upstream_url=f'http://127.0.0.1:{server.server_port}', upstream_key=upstream_key).start()
-        key = gw.issue('local-plugin-probe', 'offline', MODEL, caps={'requests': 2})
+        key = gw.issue('local-plugin-probe', 'offline', model, caps={'requests': 2})
         env = dict(PATH='/usr/bin:/bin', LANG='C.UTF-8', HOME=str(home), TMPDIR=str(root),
                    HB_HARNESS=str(snapshot), NODE_OPTIONS='--max-old-space-size=256',
-                   HB_MODEL_URL=gw.url, HB_MODEL_KEY=key, HB_MODEL=MODEL, HB_SETTING_REASONING_EFFORT='max',
+                   HB_MODEL_URL=gw.url, HB_MODEL_KEY=key, HB_MODEL=model, HB_SETTING_REASONING_EFFORT='max',
                    HTTPS_PROXY='http://127.0.0.1:1', HTTP_PROXY='http://127.0.0.1:1', NO_PROXY='localhost,127.0.0.1')
         try:
             cmd = [sys.executable, '-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); '
@@ -132,8 +131,8 @@ def run(entry, snapshot, tmp, phase):
         'completed': proc.returncode == 0 and completed.get('type') == 'final' and
                      completed.get('reason', {}).get('kind') == 'completed' and completed.get('text') == FINAL,
         'gateway_metered_fixed_params': usage['requests'] == 2 and not usage['refused'] and
-                    not usage['upstream_errors'] and usage['response_models'] == [MODEL] and
-                    usage['request_params'] == [{'params': PARAMS, 'requests': 2}],
+                    not usage['upstream_errors'] and usage['response_models'] == [model] and
+                    usage['request_params'] == [{'params': params, 'requests': 2}],
         'tool_presentation': len(rows) == 2 and all(r['builtin_tools'] and r['gateway_route_auth'] and
                                  r['advertised'] == active for r in rows),
         'unknown_until_execution': len(rows) == 2 and not rows[0]['sample_in_request'] and
@@ -161,7 +160,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--product', type=Path, default=Path(PRODUCT), help='snapshot executable, or host DSH npm directory')
     parser.add_argument('--harness', type=Path, required=True, help='trusted clean baseline containing product/, no plugins/')
+    parser.add_argument('--model', default=MODEL, help='exact deployment ID to exercise')
     args = parser.parse_args()
+    params = dict(model=args.model, stream=True, max_tokens=256000, thinking={'type': 'enabled'},
+                  output_config={'effort': 'max'})
     harness = args.harness.resolve(strict=True)
     if not (harness / 'product').is_dir() or (harness / 'plugins').exists():
         parser.error('expected a clean, trusted harness baseline with product/ and no plugins/')
@@ -182,17 +184,17 @@ def main():
         edited = fingerprint(snap)
         phases = []
         for phase in ['mounted', 'cold_replay']:
-            phases.append(run(entry, snap, tmp, phase))
+            phases.append(run(entry, snap, tmp, phase, params))
             if fingerprint(snap) != edited:
                 raise ValueError('edited snapshot changed during run')
         # Remove only the explicitly generated files under our temporary snapshot.
         if plugins.resolve() != tmp.resolve() / 'snapshot/plugins':
             raise ValueError('unexpected temporary plugin location')
         patch.unlink(); (plugins / 'sample.mjs').unlink(); plugins.rmdir()
-        phases.append(run(entry, snap, tmp, 'removed'))
+        phases.append(run(entry, snap, tmp, 'removed', params))
         same = fingerprint(snap) == original == fingerprint(harness)
         ok = same and all(all(p['checks'].values()) for p in phases)
-        print(json.dumps({'passed': ok, 'runtime': runtime, 'tool': TOOL, 'expected_wire_parameters': PARAMS,
+        print(json.dumps({'passed': ok, 'runtime': runtime, 'tool': TOOL, 'expected_wire_parameters': params,
                           'unchanged_cold_replay_sha256': edited, 'restored_baseline_and_input_match': same,
                           'phases': phases}, indent=2))
         return 0 if ok else 1
