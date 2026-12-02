@@ -72,7 +72,8 @@ def summarize(root):
     checks = {'five_steps': report.get('ok') is True and all(passed_steps.values()),
               'solver_isolation': all(iso.get(k) is True for k in ISOLATION),
               'fixed_requests': bool(groups and requests and sum(g['requests'] for g in groups) == requests and all(map(fixed, groups))),
-              'response_model_matches': response_models in ([MODEL], [FAMILY]),
+              # Exact response ID also observed in 950 historical ALW solver responses.
+              'response_model_matches': response_models in ([MODEL], [FAMILY], ['deepseek-v4-1-flash-261017']),
               'clean_gateway': usage.get('upstream_errors') == 0 and not usage.get('refused') and usage.get('in_flight_at_close') == 0,
               'completed_tool_pair': pairs > 0, 'completed_solver': meta.get('agent_started') is True and meta.get('dsh_completed') is True and final,
               'collected_nonempty_gds': meta.get('submission_present') is True and nbytes > 0,

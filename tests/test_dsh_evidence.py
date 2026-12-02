@@ -32,7 +32,9 @@ def test_one_task_evidence(tmp_path):
     assert get()['status'] == 'PASS' and get()['response_models'] == [short]
     put(run / 'usage.json', usage | dict(request_params=[dict(params=params | {'model': short}, requests=2)]))
     assert not get()['checks']['fixed_requests']
-    for names in ([], [model, short], ['other']):
+    put(run / 'usage.json', usage | dict(response_models=['deepseek-v4-1-flash-261017']))
+    assert get()['checks']['response_model_matches']
+    for names in ([], [model, short], ['deepseek-v4-1-flash-999999'], ['other']):
         put(run / 'usage.json', usage | dict(response_models=names))
         assert not get()['checks']['response_model_matches']
     put(out / 'submission/layout.gds', '')
