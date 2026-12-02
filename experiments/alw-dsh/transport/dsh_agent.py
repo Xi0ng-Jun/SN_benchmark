@@ -15,6 +15,8 @@ class DSHAgent(BaseAgent):
         return None
 
     async def setup(self, environment):
+        from isolation import audit
+        audit(self.logs_dir)  # inspect on the Harbor host; never mount Docker into the task
         result = await environment.exec('test -x /opt/hb-harness/start && '
                                         'test -r /opt/harness/bin/entry.py && '
                                         'test -r /opt/harness/bin/launch.py && '

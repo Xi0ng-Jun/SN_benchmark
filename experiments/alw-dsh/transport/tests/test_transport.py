@@ -36,7 +36,11 @@ class Transport(unittest.TestCase):
                 calls.append((cmd, kwargs)); return SimpleNamespace(return_code=0)
         agent = adapter.DSHAgent(); ctx = SimpleNamespace(); env = Environment()
         prompt = 'do not interpolate: $(false)\n我的题目\n'
-        asyncio.run(agent.setup(env)); asyncio.run(agent.run(prompt, env, ctx))
+        agent.logs_dir = Path('/unused')
+        with patch('isolation.audit') as audit:
+            asyncio.run(agent.setup(env))
+            audit.assert_called_once_with(agent.logs_dir)
+        asyncio.run(agent.run(prompt, env, ctx))
         self.assertEqual(calls[1], (prompt.encode(), '/tmp/hb-task-instruction'))
         self.assertEqual(calls[2], ('exec python3 -B /opt/harness/bin/entry.py < /tmp/hb-task-instruction',
                                     {'cwd': '/alb-workspace'}))

@@ -10,19 +10,28 @@ CTX=$(realpath "$2")
 case "$CTX/" in "$CLI/"*) echo 'build context cannot be under the runtime' >&2; exit 1;; esac
 # Check source pins and layout before archiving. Does not change the supplied install.
 node "$P/prepare.mjs" --npm "$CLI" "$CTX/check-product"
-python3 - "$CLI" <<'PY'
-from pathlib import Path
-import os,sys
-root=Path(sys.argv[1]); nm=root/'node_modules'
-if not nm.is_dir(): raise SystemExit('use npm install --global --prefix NEW_PREFIX, not a hoisted local install')
-for d,dirs,files in os.walk(root):
-    for name in dirs+files:
-        p=Path(d)/name
-        if p.is_symlink() and (Path(os.readlink(p)).is_absolute() or not p.resolve(strict=True).is_relative_to(root)):
-            raise SystemExit(f'nonportable dependency link: {p}')
-        if name in {'.git','.npmrc','.env','.credentials.yaml'}:
-            raise SystemExit(f'unexpected private metadata in package installation: {p}')
-PY
+# The slim Node carrier has no Python. Check links without following directory links.
+node --input-type=module - "$CLI" <<'JS'
+import { readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative } from 'node:path'
+const root = realpathSync(process.argv[2]);
+if (!statSync(join(root, 'node_modules'), {throwIfNoEntry:false})?.isDirectory())
+  throw Error('use npm install --global --prefix NEW_PREFIX, not a hoisted local install');
+function walk(dir) {
+  for (const entry of readdirSync(dir, {withFileTypes:true})) {
+    const p = join(dir, entry.name);
+    if (['.git','.npmrc','.env','.credentials.yaml'].includes(entry.name))
+      throw Error('unexpected private metadata in package installation: ' + p);
+    if (entry.isSymbolicLink()) {
+      const rel = relative(root, realpathSync(p));
+      if (isAbsolute(readlinkSync(p)) || rel === '..' || rel.startsWith('../'))
+        throw Error('nonportable dependency link: ' + p);
+    } else if (entry.isDirectory()) walk(p);
+    else if (!entry.isFile()) throw Error('unexpected special file: ' + p);
+  }
+}
+walk(root);
+JS
 # The byte digest locks the entire actual installed dependency closure incl. native code.
 # GNU tar streams the archive serially, without compression or an additional file-tree copy.
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$CLI" -cf "$CTX/runtime.tar" .

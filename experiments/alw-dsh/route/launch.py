@@ -2,6 +2,7 @@
 """Exec the pinned DSH entry, reading a task from stdin and emitting product NDJSON."""
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -15,6 +16,42 @@ def required(name):
     if not value.strip() or value != value.strip() or any(ord(c) < 32 for c in value):
         raise ValueError(f'missing or malformed {name}')
     return value
+
+
+def plugin_args(harness):
+    """Opt in only via the saved snapshot, not the task cwd or the operator profile."""
+    if not harness:
+        return []
+    root = Path(harness).resolve(strict=True) / 'plugins'
+    patch = root / 'cordis.patch.json'
+    if root.is_symlink() or patch.is_symlink():
+        raise ValueError('plugin directory/patch must not be symlinks')
+    if not patch.exists():
+        return []
+    if not patch.is_file():
+        raise ValueError('expected a regular plugins/cordis.patch.json')
+    patches = json.loads(patch.read_text(encoding='utf-8'))
+    if not isinstance(patches, list):
+        raise ValueError('expected a JSON Cordis patch list')
+    ids = set()
+    for item in patches:
+        if not isinstance(item, dict) or set(item) != {'insert'} or not isinstance(item['insert'], list):
+            raise ValueError('local patches may only insert plugin rows')
+        for row in item['insert']:
+            if not isinstance(row, dict) or set(row) - {'name', 'id', 'config'}:
+                raise ValueError('invalid local plugin row')
+            ident, name = row.get('id'), row.get('name')
+            if not isinstance(ident, str) or not re.fullmatch(r'hb-local-[a-z0-9-]+', ident) or ident in ids:
+                raise ValueError('expected unique hb-local-* row id')
+            ids.add(ident)
+            if not isinstance(name, str) or not re.fullmatch(r'\./(?:[\w-]+/)*[\w-]+\.mjs', name):
+                raise ValueError('plugin entry must be a relative ./name.mjs under plugins/')
+            entry = root / name
+            if entry.resolve(strict=True) != entry or not entry.is_file():
+                raise ValueError('plugin entry must be a regular, non-symlink file')
+            if not isinstance(row.get('config', {}), dict):
+                raise ValueError('expected a plugin config object')
+    return ['--patch', str(patch)]
 
 
 def launch(product=PRODUCT):  # Python-only injection seam for testing another build
@@ -47,8 +84,8 @@ def launch(product=PRODUCT):  # Python-only injection seam for testing another b
             'baseURL': base, 'apiKeyEnv': 'HB_MODEL_KEY', 'reasoningEffort': 'max'}},
     ]), encoding='utf-8')
     env = {k: v for k, v in os.environ.items() if not k.startswith('DSH_')}
-    env.update(DSH_HOME=str(home), HB_MODEL_KEY=key, DEEPSEEK_BASE_URL=base)
-    argv = [product, 'headless', '--patch', str(overlay), '--json',
+    env.update(DSH_HOME=str(home), DSH_TELEMETRY_DISABLED='1', HB_MODEL_KEY=key, DEEPSEEK_BASE_URL=base)
+    argv = [product, 'headless', *plugin_args(env.get('HB_HARNESS')), '--patch', str(overlay), '--json',
             '--permission-mode', 'danger-full-access', '--approval-policy', 'never', '-']
     os.execve(product, argv, env)
 

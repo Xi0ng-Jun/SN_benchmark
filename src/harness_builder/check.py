@@ -60,11 +60,13 @@ def _brief(result: dict) -> dict:
             "seconds": result["seconds"]}
 
 
-def _score(state: State, runner: Runner, task: str, product: Path):
+def _score(state: State, runner: Runner, task: str, product: Path, *, require_value=False):
     rec = runner.score(task, product)
     value = state.scenario.score_value(runner.score_dir(rec["score"]) / "score")
-    return _went_through(rec["score_result"]), {
-        "score_id": rec["score"], **_brief(rec["score_result"]), "score": value}
+    facts = {"score_id": rec["score"], **_brief(rec["score_result"]), "score": value}
+    if require_value and value is None:
+        return False, {**facts, "error": "no finite score at the configured output location"}
+    return _went_through(rec["score_result"]), facts
 
 
 def _run(state: State, runner: Runner, task: str, seconds):
@@ -133,7 +135,7 @@ def sandbox_probe(state: State, gateway, sandbox, root: Path) -> tuple[bool, dic
 
 
 def run(state: State, gateway, *, task: str | None = None, seconds: float | None = None,
-        enter_command: list[str] | None = None, sandbox=None) -> dict:
+        enter_command: list[str] | None = None, sandbox=None, fail_fast: bool = False) -> dict:
     """Go through the steps; return {"check", "task", "steps": [...], "ok"}.
 
     ``sandbox`` is the sandbox to probe (step 5), or None to leave that step out.
@@ -157,6 +159,9 @@ def run(state: State, gateway, *, task: str | None = None, seconds: float | None
         steps: list[dict] = []
 
         def step(name: str, do) -> dict:
+            # In fail-fast mode omit unattempted steps from both the report and the ledger.
+            if fail_fast and steps and not steps[-1]["ok"]:
+                return {}
             try:
                 ok, facts = do()
             except (RunRefused, ScenarioError, OSError) as e:
@@ -168,7 +173,7 @@ def run(state: State, gateway, *, task: str | None = None, seconds: float | None
         step("enter", lambda: _enter(state, runner, task, command, root))
         empty = root / "empty"
         empty.mkdir()
-        step("score_empty", lambda: _score(state, runner, task, empty))
+        step("score_empty", lambda: _score(state, runner, task, empty, require_value=fail_fast))
         first = step("run_initial", lambda: _run(state, runner, task, seconds))
 
         def again():

@@ -133,7 +133,7 @@ def _check(ns) -> int:
     sandbox = None if ns.sandbox == "none" else make_sandbox(state.scenario, ns.sandbox)
     with _gateway(state) as gateway:
         result = check.run(state, gateway, task=ns.task, seconds=ns.seconds,
-                           enter_command=ns.enter_command, sandbox=sandbox)
+                           enter_command=ns.enter_command, sandbox=sandbox, fail_fast=ns.fail_fast)
     _print(result)
     return 0 if result["ok"] else 1
 
@@ -284,6 +284,7 @@ def _parser() -> argparse.ArgumentParser:
                    help="a shorter time limit for the run of the initial harness")
     c.add_argument("--sandbox", choices=("container", "none"), default="container",
                    help="'none' leaves out the probe of the developer sandbox")
+    c.add_argument("--fail-fast", action="store_true", help="stop after the first failed step")
     c.add_argument("--enter-command", nargs="+", metavar="ARG",
                    help="the command for the environment step (default: true); give it last")
     c = command("baseline", _baseline, "run the initial harness on practice tasks first")

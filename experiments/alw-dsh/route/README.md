@@ -32,4 +32,19 @@ PYTHONPATH=src python3 -B experiments/alw-dsh/route/probe.py --harness /path/to/
 - 生产运行的 DSH_HOME 在 disposable 容器内保留；需要持久化 stdout/stderr 应由调用方重定向并限制访问。进程工具和本地日志可以接触题面/文件/环境变量，不应向容器注入真实上游秘钥；仅注入限额的网关 token。`danger-full-access` 不是安全沙箱，隔离及出口约束由外层容器负责。
 - 本机 npm 实测不证明服务器源码快照、网关、实际模型、额外工具或 benchmark 均可工作；需对目标快照再跑本 probe，并对真实受控网关做单题准入。若拒绝 256000 或上述 Messages 字段，应单独报告；不应静默更换协议、模型、cap 或 effort。
 
-来源（该安装版内）：`docs/user/index.md`、`@deepseek-ai/dsh-headless/README.md`（stdin、`--json`、终态和授权）、`@deepseek-ai/dsh-agent-default-model/README.md`（会话默认）、`@deepseek-ai/dsh-llm-deepseek-api-key/README.md`（凭据和 endpoint）、`@deepseek-ai/dsh-llm-deepseek/src/serialize.ts`（wire 参数）、`@deepseek-ai/dsh-session-persistence-jsonl/README.md`（按会话落盘）。
+## 可选快照扩展（研究者验收）
+
+启动器只从 `$HB_HARNESS/plugins/cordis.patch.json` 发现可选扩展。不提供这个文件时，工具集不变；`v0/` 不含扩展样例。文件采用原生 Cordis patch 的 JSON 子集：顶层列表，每项只有 `insert` 列表；每行只有 `id`（唯一的 `hb-local-*`）、`name`（例如 `./sub/name.mjs`）及可选对象 `config`。入口必须是 `plugins/` 内的普通文件，不接受链接、包名、绝对路径或向上寻址。支持无安装的 ESM、Node 内置模块和快照内相对导入。DSH 原生解释 patch 和执行插件，启动器不模拟工具。模型路由 overlay 总是最后应用；模型/网关设置仍由研究者和外层网关核验。插件是进程内可执行代码，格式校验不是安全沙箱；只允许在宿主测试可信快照。
+
+```sh
+# 仓库根目录；H 是可信干净 harness（含 product/，无 plugins/），可只读挂载
+H=/path/to/harness
+PYTHONPATH=src python3 -B experiments/alw-dsh/route/plugin-probe.py --harness "$H" \
+  --product /home/wabiwabi/.npm-global/lib/node_modules/@deepseek-ai/dsh
+# 目标镜像：不传 --product 时只使用固定 /opt/hb-dsh/bin/dsh-from-snapshot
+PYTHONPATH=src python3 -B experiments/alw-dsh/route/plugin-probe.py --harness "$H"
+```
+
+[本机插件证据](plugin-probe-result.json)：在临时拷贝挂载、同内容新 HOME 重播、移除后新 HOME 三次串行测试，模拟上游通过真实 HB 网关发同一个 `tool_use`。第一次请求不含工作文件中的随机内容；前两阶段第二次请求的 `tool_result` 精确匹配文件，原生 NDJSON 的调用 ID 和结果一致。移除后无此声明，强制调用收到 `UNKNOWN_TOOL`；三个阶段工具声明计数为 25、25、24。每阶段仅计量两次固定参数请求，无上游错误。输入快照内容不变；输出不含原始提示、工具结果、key 或会话日志。宿主测试使用 `/usr/bin/node`、只读 npm 安装和真实快照源码；未运行远程镜像、真实 LLM 或 ALW 题。测试夹具仅在临时目录生成，不安装到 profile，故没有 UI/图标等展示资源。
+
+来源（该安装版内）：`src/args.ts` 与 `@deepseek-ai/dsh-app-boot/src/index.ts`（重复 `--patch`、相对插件入口）、`@deepseek-ai/dsh-tools/src/contracts.ts` 与 `src/index.ts`（Host 插件工具定义和注册）；`docs/user/index.md`、`@deepseek-ai/dsh-headless/README.md`（stdin、`--json`、终态和授权）、`@deepseek-ai/dsh-agent-default-model/README.md`（会话默认）、`@deepseek-ai/dsh-llm-deepseek-api-key/README.md`（凭据和 endpoint）、`@deepseek-ai/dsh-llm-deepseek/src/serialize.ts`（wire 参数）、`@deepseek-ai/dsh-session-persistence-jsonl/README.md`（按会话落盘）。

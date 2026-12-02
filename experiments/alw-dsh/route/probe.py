@@ -18,14 +18,15 @@ PROMPT = 'Read probe.txt with the read tool. This is a local routing test.\n'
 ROUTE = Path(__file__).resolve().parent
 
 
-def stream(tool, text):
+def stream(tool, text, *, tool_name='read', call_id='probe-read', arguments=None):
     def event(kind, **fields):
         obj = {'type': kind, **fields}
         return f'event: {kind}\ndata: {json.dumps(obj)}\n\n'
 
-    content = ({'type': 'tool_use', 'id': 'probe-read', 'name': 'read', 'input': {}}
+    content = ({'type': 'tool_use', 'id': call_id, 'name': tool_name, 'input': {}}
                if tool else {'type': 'text', 'text': ''})
-    delta = ({'type': 'input_json_delta', 'partial_json': '{"file_path":"probe.txt"}'}
+    delta = ({'type': 'input_json_delta', 'partial_json': json.dumps(
+        {'file_path': 'probe.txt'} if arguments is None else arguments)}
              if tool else {'type': 'text_delta', 'text': text})
     return ''.join([
         event('message_start', message={'id': 'probe-msg', 'role': 'assistant', 'model': MODEL,
@@ -113,7 +114,10 @@ def check(product, harness=None, hb_gateway=False):
             'exit_zero': proc.returncode == 0,
             'expected_route_auth_model_effort_all_requests': bool(requests) and all(
                 r['path'] == '/v1/messages' and r['x_api_key_matches'] and r['params']['model'] == MODEL
-                and r['params'].get('output_config') == {'effort': 'max'} for r in requests),
+                and r['params'].get('output_config') == {'effort': 'max'}
+                and r['params'].get('thinking') == {'type': 'enabled'}
+                and r['params'].get('max_tokens') == 256000 and r['params'].get('stream') is True
+                for r in requests),
             'two_solver_turns': len(tool_rows) == 2 and tool_rows[0]['prompt'] and tool_rows[1]['matching_tool_result'],
             'agent_tools': bool(tool_rows) and {'read','write','bash'} <= set(tool_rows[0]['tool_names']),
             'tool_events': {'tool_call','tool_result'} <= {e['type'] for e in events},

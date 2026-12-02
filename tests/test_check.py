@@ -71,6 +71,20 @@ def test_a_step_that_fails_is_reported_and_the_others_are_still_done(open_stub_s
     assert s["score_again"]["ok"] is True and s["score_again"]["same_score"] is True
 
 
+def test_fail_fast_missing_empty_score_never_starts_paid_run(stub_dir, general_calls_model,
+                                                            open_stub_state, make_gateway):
+    config = stub_dir / 'scenario.json'
+    data = json.loads(config.read_text())
+    data['score'] = {'file': 'does-not-exist.json', 'key': 'value'}
+    config.write_text(json.dumps(data))
+    state, gw = open_stub_state(), make_gateway()
+    result = check.run(state, gw, fail_fast=True)
+    assert not result['ok'] and list(by_step(result)) == ['enter', 'score_empty']
+    empty = by_step(result)['score_empty']
+    assert empty['exit_code'] == 0 and empty['score'] is None and not empty['ok']
+    assert gw.pool_usage('check')['requests'] == 0
+
+
 def test_a_crashing_initial_harness_fails_the_run_step(stub_dir, open_stub_state, make_gateway):
     (stub_dir / "harness" / "settings.json").write_text(
         json.dumps({"answer": "crash", "model_calls": 1}))
@@ -133,5 +147,10 @@ def test_check_from_the_command_line(general_calls_model, stub_dir, tmp_path, st
     assert shown["ok"] is True and by_step(shown)["run_initial"]["run_seconds"] == 30.0
     assert cli.main(base + ["--enter-command", "false"]) == 1
     assert json.loads(capsys.readouterr().out)["ok"] is False
+    before = len(stub_model.received)
+    assert cli.main(base + ["--fail-fast", "--enter-command", "false"]) == 1
+    stopped = json.loads(capsys.readouterr().out)
+    assert not stopped["ok"] and list(by_step(stopped)) == ["enter"]
+    assert len(stub_model.received) == before
     assert cli.main(base + ["--task", "e1"]) == 1
     assert "not a practice task" in capsys.readouterr().err
