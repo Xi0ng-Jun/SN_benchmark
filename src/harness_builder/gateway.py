@@ -176,6 +176,8 @@ class Gateway:
         self._creds: dict[str, Credential] = {}
         self._pools: dict[str, Usage] = {}
         self._pool_caps: dict[str, dict] = {}
+        # Forwarded requests that already own a slot but have not settled yet.
+        self._reserved: dict[str, int] = {}
         self._server: ThreadingHTTPServer | None = None
         self._unix: socketserver.ThreadingUnixStreamServer | None = None
         self._load_log()
@@ -318,9 +320,14 @@ class Gateway:
                                "model")
             over = exceeded(c.usage, c.caps) + exceeded(self._pools[c.pool],
                                                        self._pool_caps.get(c.pool))
+            cap = self._pool_caps.get(c.pool, {}).get('requests')
+            pending = self._reserved.get(c.pool, 0)
+            if cap is not None and self._pools[c.pool].requests + pending >= cap:
+                over.append('pool request slots exhausted')
             if over:
                 return c, (403, "permission_error", "budget reached: " + "; ".join(over),
                            "budget")
+            self._reserved[c.pool] = pending + 1
             return c, None
 
     def _account(self, c: Credential | None, u: Usage, refusal: str | None,
@@ -329,6 +336,8 @@ class Gateway:
             if c is not None:
                 if refusal:
                     u.refused[refusal] = 1
+                if u.requests:
+                    self._reserved[c.pool] -= u.requests
                 c.usage.add(u)
                 self._pools[c.pool].add(u)
                 c.inflight -= 1
