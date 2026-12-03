@@ -1,0 +1,10 @@
+{
+  "name": "claude-code",
+  "launcher": "launch.py",
+  "harness": "harness",
+  "version_command": ["/opt/hb/product/bin/claude", "--version"],
+  "settings": {
+    "reasoning_effort": {"values": ["low", "medium", "high", "max"], "request_path": "output_config.effort"},
+    "max_output_tokens": {"type": "positive_integer", "request_path": "max_tokens"}
+  }
+}

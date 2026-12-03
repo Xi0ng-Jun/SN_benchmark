@@ -18,5 +18,8 @@ hb-host = "harness_builder.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+harness_builder = ["products/*/product.json", "products/*/harness/start", "products/*/harness/MANIFEST.md"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
