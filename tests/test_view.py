@@ -1,0 +1,231 @@
+"""Offline state viewer. To render the rich fixture without pytest, pass an output path:
+
+    PYTHONPATH=src ../../.venv/bin/python tests/test_view.py var/view-sample.html
+"""
+import fcntl
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+from harness_builder import baseline, cli, delivery, exam, scenario
+from harness_builder.runs import Runner
+from harness_builder.state import exclusive, open_state
+
+STUB = Path(__file__).parent / "stub_scenario"
+PAYLOAD = "<script>alert(1)</script>"
+
+
+def make_course(tmp):
+    """Exercise the actual storage formats, scorer and exam, without a model or Docker."""
+    stub = tmp / "scenario"
+    shutil.copytree(STUB, stub, ignore=shutil.ignore_patterns("__pycache__"))
+    config_path = stub / "scenario.json"
+    cfg = json.loads(config_path.read_text())
+    cfg["limits"]["dev_budget"] = {"requests": 41}
+    cfg["exam"]["repeats"] = 1
+    cfg["split"]["exam"] = ["e1"]
+    cfg["tasks"] = [t for t in cfg["tasks"] if t["id"] in (*cfg["split"]["practice"], "e1")]
+    config_path.write_text(json.dumps(cfg))
+    state = open_state(tmp / "state", scenario.load(stub))
+    baseline.run(state, None, tasks=["p1"])
+
+    runner = Runner(state, "dev", state.scenario.practice)
+    folder = tmp / "candidate"
+    shutil.copytree(stub / "harness", folder)
+    state.ledger.append("dev_session_started", session="s0001", remaining_seconds=600)
+    for mode, note in [("none", "First attempt"), ("correct", f"Review note: {PAYLOAD}")]:
+        (folder / "settings.json").write_text(json.dumps({"answer": mode}) + "\n")
+        manifest = f"Manifest: {mode} solver\n"
+        if mode == "correct":
+            manifest += f"Manifest example: {PAYLOAD}\n"
+        (folder / "MANIFEST.md").write_text(manifest)
+        (folder / "changes.txt").write_text("First draft\n" if mode == "none" else
+                                            f"Check all answer fields\nFile example: {PAYLOAD}\n")
+        meta = state.repo.save(folder, note=note)
+        runner.run("p1", meta["version"])
+        state.ledger.append("delivery_designated", version=meta["version"], hash=meta["hash"])
+
+    product = tmp / "partial-product"
+    product.mkdir()
+    (product / "answer.json").write_text('{"color": "red"}')  # only 1/2 fields of p1
+    runner.score("p1", product)
+    state.ledger.append("dev_session_finished", session="s0001", seconds=73,
+                        usage={"pool": "dev", "requests": 7, "input_tokens": 210,
+                               "output_tokens": 42, "total_tokens": 252})
+    assert delivery.check(state, None)["outcome"] == "passed"
+    scores = exam.run(state, None)["results"]
+    assert {name: data["aggregate"] for name, data in scores.items()} == {"delivered": 1, "general": 0}
+    return state
+
+
+def snapshot(root):
+    """Ignore access time, but detect additions, renames, rewrites and metadata changes."""
+    result = {}
+    for path in [root, *root.rglob("*")]:
+        info = path.lstat()
+        digest = (hashlib.sha256(path.read_bytes()).hexdigest() if stat.S_ISREG(info.st_mode)
+                  else str(path.readlink()) if path.is_symlink() else None)
+        result[path.relative_to(root)] = (info.st_mode, info.st_size, info.st_mtime_ns, digest)
+    return result
+
+
+def render(root, out):
+    before = snapshot(root)
+    assert cli.main(["--state", str(root), "view", "--out", str(out)]) == 0
+    assert snapshot(root) == before
+    return out.read_text(encoding="utf-8")
+
+
+class TableRows(HTMLParser):
+    """Extract visible table cells without depending on CSS, whitespace or inline markup."""
+    def __init__(self, page):
+        super().__init__()
+        self.rows = []
+        self.cell = None
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.rows.append([])
+        elif tag in ("td", "th"):
+            self.cell = []
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th"):
+            self.rows[-1].append(" ".join(" ".join(self.cell).split()))
+            self.cell = None
+
+
+def test_view_complete_course(tmp_path):
+    state = make_course(tmp_path)
+    assert (state.root / "busy.lock").exists()  # include even this metadata in the snapshot
+    page = render(state.root, tmp_path / "page.html")
+    for title in ("现在", "版本", "练习题", "考试", "花费", "去哪里看"):
+        assert title in page
+    # All three attacker-controlled sources are shown as text, not markup.
+    assert PAYLOAD not in page
+    decoded = html.unescape(page)
+    for prefix in ("Review note: ", "Manifest example: ", "File example: "):
+        assert prefix + PAYLOAD in decoded
+    assert "+Check all answer fields" in decoded and "-First draft" in decoded
+    rows = TableRows(page).rows
+    for version, nomination in (("v0", "未提名"), ("v1", "曾提名"), ("v2", "最后提名")):
+        assert any(version in cells and nomination in " ".join(cells) for cells in rows)
+    # Each practice score belongs in the right version's column. The partial product
+    # has no harness version; 0.5 must never be presented as a run score.
+    matrix_row = next(c for c in rows if c and c[0] == "p1" and any("基线" in v for v in c))
+    assert len(matrix_row) == 4
+    for cell, score in zip(matrix_row[1:], (0, 0, 1)):
+        assert re.search(rf"(?<![\w.]){score}(?:\.0+)?(?![\w.])", cell)
+    assert "0.5" not in " ".join(matrix_row)
+    assert "单独判卷" in page and any("p1" in r and "0.5" in " ".join(r) for r in rows)
+    for term in ("delivered", "general", "x0001", "harbor view", "dev/runs/r0003"):
+        assert term in decoded
+    for name, version, score in (("delivered", "v2", 1), ("general", "v0", 0)):
+        row = next(r for r in rows if r[:2] == [name, version])
+        assert float(row[-1]) == score and "scored" in " ".join(row)
+    requests = next(r for r in rows if r[0] == "requests")
+    assert requests[1:3] == ["7", "41"]
+    seconds = next(r for r in rows if r[0] == "开发时间（秒）")
+    assert float(seconds[1]) == 73 and int(seconds[2]) == 600
+    costs = next(r for r in rows if r[0] == "开发 agent")
+    assert costs[1] == "7" and costs[-1] == "252"
+    assert not re.search(r'(?:src|href)\s*=\s*["\'](?:https?:)?//', page, re.I)
+
+
+def test_view_live_partial_ledger(open_stub_state, tmp_path, monkeypatch):
+    state = open_stub_state()
+    state.ledger.append("dev_session_started", session="s0042")
+    state.ledger.append("op_request", id="pending-probe", op="run", args={"task": "p2"})
+    state.ledger.append("run_started", area="dev", pool="dev", run="r0042", task="p2", version="v0")
+    usage = [dict(pool="dev", owner="developer/s0042", requests=1),
+             dict(pool="dev", owner="dev/runs/r0042", requests=1),
+             dict(pool="baseline", owner="dev/runs/r0020", requests=18)]
+    (state.root / "model-requests.jsonl").write_text("".join(json.dumps(row) + "\n" for row in usage))
+    with state.ledger.path.open("ab") as stream:
+        stream.write(b'{"seq":999,"kind":"run_finished"')  # writer has not finished this line
+    monkeypatch.chdir(tmp_path)
+    with exclusive(state.root, "development session"):
+        before = snapshot(state.root)
+        with monkeypatch.context() as m:
+            m.setattr(fcntl, "flock", lambda *a: pytest.fail("view tested or acquired a lock"))
+            # Even an explicit --scenario must not be opened. --out defaults outside state.
+            assert cli.main(["--scenario", str(tmp_path / "absent"),
+                             "--state", str(state.root), "view"]) == 0
+        assert snapshot(state.root) == before
+    page = (tmp_path / "hb-view.html").read_text()
+    for term in ("正在进行", "initial harness", "development session", f"pid {os.getpid()}",
+                 "不测试锁", "此 PID 在本机存在"):
+        assert term in page
+    rows = TableRows(page).rows
+    assert any("pending-probe" in r and "p2" in r for r in rows)
+    assert any("dev/r0042" in r and "p2" in r and "v0" in r for r in rows)
+    assert any(r[:2] == ["requests", "2"] for r in rows)
+
+
+def test_missing_and_unreadable_scores_are_not_zero(open_stub_state, tmp_path):
+    state = open_stub_state()
+    for i in (1, 2):
+        run = f"r{i:04}"
+        base = dict(area="dev", pool="dev", run=run, task=f"p{i}", version="v0")
+        state.ledger.append("run_started", **base)
+        state.ledger.append("run_finished", **base, run_result={"seconds": 1, "exit_code": 0},
+                            score_result={"exit_code": 0, "timed_out": False},
+                            usage=None, invalid={"verdict": "valid"})
+        score = state.root / "dev" / "runs" / run / "score"
+        score.mkdir(parents=True)
+        if i == 2:
+            (score / "score.json").write_text("not JSON")
+    rows = TableRows(render(state.root, tmp_path / "scores.html")).rows
+    for task, status in (("p1", "缺失"), ("p2", "无法读取分数")):
+        assert any(r and r[0] == task and status in " ".join(r[1:]) for r in rows)
+
+
+def test_view_refuses_output_inside_state_even_via_symlink(open_stub_state, tmp_path):
+    root = open_stub_state().root
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    before = snapshot(root)
+    for out in (root / "nested" / "page.html", alias / "ledger" / "head.json"):
+        assert cli.main(["--state", str(root), "view", "--out", str(out)]) == 1
+        assert snapshot(root) == before
+
+
+def test_complete_corrupt_record_is_not_reported_as_a_snapshot(open_stub_state, tmp_path):
+    root = open_stub_state().root
+    with (root / 'ledger/ledger.jsonl').open('ab') as stream:
+        stream.write(b'broken record\n')
+    out = tmp_path / 'view.html'
+    out.write_text('previous snapshot')
+    assert cli.main(['--state', str(root), 'view', '--out', str(out)]) == 1
+    assert out.read_text() == 'previous snapshot'
+
+
+def test_existing_command_still_requires_scenario(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--state", str(tmp_path / "state"), "status"])
+    assert exc.value.code == 2 and "--scenario" in capsys.readouterr().err
+    assert not (tmp_path / "state").exists()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit(f"Usage: {sys.argv[0]} OUTPUT.html")
+    output = Path(sys.argv[1]).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        render(make_course(Path(scratch)).root, output)

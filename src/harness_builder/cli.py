@@ -27,6 +27,7 @@ the host side is called ``hb-host`` so the two cannot be confused.
                       freeze the delivered version and try it on one practice task
   exam [--close]      hold the final exam or continue an interrupted one;
                       --close ends an interrupted one as it stands
+  view [--out FILE]   write a read-only HTML snapshot (only --state is needed)
   report              write and print the report
   verify              check the ledger, the materials and the harness versions
 
@@ -240,6 +241,16 @@ def _exam(ns) -> int:
     return 0
 
 
+def _view(ns) -> int:
+    from . import view
+    try:
+        out = view.write(ns.state, ns.out)
+    except (OSError, ValueError) as e:
+        raise Refused(str(e)) from None
+    print(out)
+    return 0
+
+
 def _report(ns) -> int:
     json_path, text_path = report.write(_open(ns))
     print(text_path.read_text())
@@ -261,7 +272,7 @@ def _verify(ns) -> int:
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=PROG, description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--scenario", required=True, help="the scenario directory")
+    p.add_argument("--scenario", help="the scenario directory (required except for view)")
     p.add_argument("--state", required=True,
                    help="the state directory of this development (outside the scenario "
                         "directory); created on first use")
@@ -304,13 +315,18 @@ def _parser() -> argparse.ArgumentParser:
     c = command("exam", _exam, "hold the final exam")
     c.add_argument("--close", action="store_true",
                    help="end an interrupted exam as it stands instead of continuing it")
+    c = command("view", _view, "write a read-only HTML snapshot")
+    c.add_argument("--out", default="hb-view.html", metavar="FILE", help="output HTML file")
     command("report", _report, "write and print the report")
     command("verify", _verify, "check ledger, materials and harness versions")
     return p
 
 
 def main(argv=None) -> int:
-    ns = _parser().parse_args(argv)
+    parser = _parser()
+    ns = parser.parse_args(argv)
+    if ns.cmd != "view" and ns.scenario is None:
+        parser.error("the following arguments are required: --scenario")
     try:
         return ns.func(ns)
     except ERRORS as e:
