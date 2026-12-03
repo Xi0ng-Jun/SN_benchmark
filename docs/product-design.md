@@ -1,0 +1,238 @@
+# harness-builder 产品化设计（2026-12-03 定稿）
+
+## 1. 背景和目标
+
+现在的框架已经能无人值守地跑完一轮优化（ALW × Claude Code、ALW × DSH 两轮），但接入一个场景要手写约 3000 行代码，查看结果要手写脚本筛账本。目标是把它做成同事能自己用的命令行工具：
+
+- 同事只写一份配置：考什么题、优化哪个 agent 产品、用哪个开发 agent 和模型、给什么材料、预算多少。
+- 工具自动完成：检查题目、检查环境、跑基线、开发、交付、考试、出报告。
+- 同事能随时看进度、每一版改了什么、分数和花费。
+
+已定的三个选择（2026-12-03）：题目格式和跑题层用 Harbor；第一版由同事自己在命令行操作，不做网页服务和账号；用 Analog Design Bench（下称 ADB）验收“换场景不写代码”。
+
+**验收标准**：接入 ADB 时，除一份题集数据文件和一份项目配置外，不新写任何代码，就能走通题目检查、接入检查和基线。写了多少代码，就是量出来的缺口。
+
+## 2. 同事怎么用（完成后的样子）
+
+```
+hb-host doctor                 # 检查这台服务器：Docker、Harbor、产品运行包、模型网关
+hb-host new my-project         # 生成一个项目目录和配置模板
+（编辑 my-project/project.toml）
+cd my-project
+hb-host tasks check            # 逐题检验：参考答案得高分，空答案得低分
+hb-host setup                  # 由配置生成场景目录，打印预计的运行次数和时长上限
+hb-host check                  # 接入检查（已有）
+hb-host baseline               # 基线（已有）
+hb-host develop                # 开发（已有）
+hb-host view                   # 生成一个网页文件：进度、版本、差异、分数、花费
+hb-host deliver / exam / report   # 已有
+```
+
+配置文件 `project.toml` 的样子：
+
+```toml
+name  = "adb-dsh"
+state = "/localdata/<用户>/hb/adb-dsh"      # 状态目录
+
+[tasks]
+taskset  = "analog-design-bench"            # 题库里的名字，或 path = "<题目目录>"
+practice = "practice"                       # 题集里定义好的一组题，或题号列表
+exam     = "exam"
+
+[solver]                                    # 被优化的做题 agent
+product = "dsh"
+model   = "deepseek-v4-1-flash"
+hours_per_task = 2
+settings = { reasoning_effort = "max" }
+
+[developer]                                 # 开发 agent
+product  = "claude-code"
+model    = "deepseek-v4-1-flash"
+hours    = 48
+requests = 12000
+
+[materials]
+paths = ["./materials"]
+
+[exam]
+repeats = 1
+without_model = true                        # 多考一个“交付版但不给模型”的对照
+```
+
+服务器的事实（Harbor 路径、产品运行包目录、题库目录、网关地址和密钥的环境变量名）放在单独的 `site.toml`，一台服务器写一次，`doctor` 负责检查。
+
+## 3. 结构：四块东西
+
+| 块 | 是什么 | 现状 | 这次做什么 |
+|---|---|---|---|
+| 核心 | 规则：考题隔离、账本、版本快照、模型出口、沙盒、交付、考试、报告 | 已有，`src/harness_builder/`，约 4100 行 | 基本不动，只加命令 |
+| 通用 Harbor 接入 | 做题、判卷、进环境、无效判定四条命令的通用实现 | 没有；现有两套是 ALW 专用 | 新写，以 DSH 那套为底 |
+| 产品适配 | 每个 agent 产品怎么启动、怎么让固定设置生效 | 混在两套接入里 | 拆成 `claude-code` 和 `dsh` 两个 |
+| 题集 | 一批 Harbor 格式的题目加一份数据文件 | 只有 ALW，写死在代码里 | ALW 和 ADB 各一份数据文件 |
+
+**自己写与用现成的**：核心和模型出口自己写（调研确认没有等价物）；起环境、启动 agent、收卷、判卷交给 Harbor 0.24.0；轨迹浏览用 Harbor 自带的查看器；进度和版本历史的网页自己写。
+
+### 3.1 通用 Harbor 接入
+
+四条命令对任何 Harbor 格式的题集都相同，题集只提供数据。
+
+- **做题（run）**：沿用 DSH 那套做法并去掉 ALW 和 DSH 的写死项。
+  - 用一个自定义的 Harbor agent 在题目容器里直接执行外挂的 `start`。
+  - 容器断网；模型调用经 Unix socket 转到主机上的模型出口；启动前用 `docker inspect` 核对隔离。
+  - 工作目录、CPU、内存、agent 时限读 `task.toml`；交卷位置读 `task.toml` 的 `artifacts`。
+  - 这一步不判卷，产物放进 `HB_OUT/artifacts/`。
+- **判卷（score）**：起一个 Harbor 任务，自定义 agent 只把产物放回题目声明的交卷位置就退出，然后由 Harbor 自己的判卷器判。这样用的就是基准原生的判卷路径。
+  - Harbor 的整个任务目录放进不给开发 agent 看的 `HB_PRIVATE_SCORE`。
+  - 默认只把分数公开；题集可以列出另外可公开的判卷输出（ALW 现有的那份清单）。
+- **进环境（enter）**：同样起一个 Harbor 任务，agent 只执行给定命令，判卷关闭。这样镜像、环境变量、资源与做题时完全一致。
+- **无效判定（invalid）**：通用条件是 agent 没启动、环境没起来、没有模型请求、等模型的时间占比过高；产品提供“固定设置应当产生的请求参数”；题集可加一个脚本判断判卷器自身出错。
+
+**准入条件**：题目必须声明交卷位置（`artifacts`），或由题集数据给出。判卷器要检查容器内部状态而没有交卷文件的题目，本版不接。
+
+**题集数据文件**的内容：题目目录、分组、预先定义的几组题（练习、考试、备用）、镜像构建参数、可公开的判卷输出清单、可选的判卷替换脚本。ALW 先保留 `alw verify` 作为替换脚本，等证实原生判卷给出相同分数后去掉。
+
+### 3.2 产品适配
+
+每个产品一个目录，提供：
+
+- `product.json`：启动器位置、接受哪些固定设置、每个设置应当产生的请求参数、查版本的命令、可选的可编辑源码清单。
+- 启动器：把模型地址、密钥、模型名和固定设置写成产品自己的配置，再启动产品。它是只读的，外挂改不了。
+- 初始外挂（`start` 和说明）。
+- 开发 agent 角色的启动命令（先只有 Claude Code）。
+
+**产品怎么进题目容器**：把产品做成一个自带运行时的目录，只读挂进容器，不为每个产品重建每道题的镜像。`hb-host product install <名字>` 在服务器上准备一次这个目录（需要联网，校验哈希）。开发沙盒用同样的办法挂入开发产品。
+
+**Claude Code 从现有做法迁到直接启动**。现有做法依赖 ALW 镜像里预置的转发程序，换基准就不能用；Harbor 内置的 Claude Code 适配在断网时会尝试联网安装。代价是新旧 ALW × Claude Code 的运行不能直接比较，旧接入保留到新路径验证完。
+
+Codex 等更多产品放在后面：加一个产品目录，并让模型出口能读 OpenAI Responses 格式的用量。
+
+### 3.3 题目检查 `tasks check`
+
+对每道题依次做，结果记入一份检查记录：
+
+1. 读 `task.toml`：单步、Linux、有交卷位置、判卷模式。
+2. 用 Harbor 的 `oracle`（执行题目自带的参考答案）跑一次，记分数。
+3. 用 Harbor 的 `nop`（什么都不做）跑一次，记分数。
+4. 把第 2 步的产物交给我们的判卷命令，分数应与第 2 步相同。
+5. 在题目镜像里试产品能否启动（`python3`、产品的查版本命令，按题目指定的用户）。
+
+通过的条件：空答案有数值分数，参考答案分数高于空答案，第 4 步与第 2 步一致，第 5 步成功。没有参考答案的题集（ALW）用一份已有的产物代替第 2 步。
+
+### 3.4 查看 `view`
+
+只读状态目录里的文件，**不写入状态目录**，所以可以对正在进行的开发使用。输出一个不依赖网络的 HTML 文件：
+
+- 现在在做什么、已用时间和请求数、离上限多远。
+- 版本时间线：保存时间、说明、是否被提名。
+- 相邻版本的文件差异（标准库 `difflib`）。
+- 每个版本在各练习题上的实跑分数；单独判卷的分数另列。
+- 考试结果表和各项花费。
+- 每次运行的目录位置，以及用 Harbor 查看器看轨迹的命令。
+
+### 3.5 内置考题和自带开发题
+
+- 题库是服务器上的一个目录，每个题集一个子目录。仓库里带 ALW 和 ADB 的题集数据文件；题目内容不进仓库。
+- 一个项目可以从题库取考题、从自己的目录取练习题，`setup` 把它们合成一个场景。核心现有的划分规则（同组的题不能跨两边）照常生效。
+- `setup` 按题面内容查重，拒绝与考题相同的练习题。
+- 题库记录每组考题被哪个项目在什么时候用过，`tasks list` 显示使用次数。
+
+### 3.6 把自己的 case 变成题目
+
+第一版不做新的运行时。提供一份说明文档，同事把它交给自己的编码 agent，由 agent 按模板把“题面、输入文件、怎么判对错”包成 Harbor 题目；同事必须给一份正确答案和一份错误答案，用 `tasks check` 验收。接过几个真实 case 之后，再决定要不要做成命令。
+
+## 4. 代码放哪
+
+```
+src/harness_builder/
+  project.py            读 project.toml 和 site.toml（tomllib）
+  setup.py              由配置生成场景目录
+  tasks_check.py        题目检查
+  view.py               生成网页
+  doctor.py             服务器检查
+  harbor/files/         run.py score.py enter.py invalid.py common.py
+                        hb_agents.py isolation.py container/{entry,forward}.py
+  products/claude_code/ product.json 启动器 harness/
+  products/dsh/         product.json 启动器 harness/
+tasksets/alw.toml  tasksets/alw_score.py  tasksets/analog-design-bench.toml
+```
+
+`setup` 把 `harbor/files/`、产品启动器和题目目录**复制**进场景目录，所以场景目录自包含，核心照旧对它算哈希并记录。产品运行包体积大（DSH 约 1.2 GB），放在场景目录之外，以内容哈希命名并记进场景配置。
+
+要改的现有文件：`cli.py`（`--scenario`、`--state` 改为可省略，默认取当前项目；加新命令）、`scenario.py` 和 `sandbox.py`（开发沙盒多一个只读的产品挂载）、`pyproject.toml`（把 `harbor/files/` 和 `products/` 打进安装包）。
+
+复用的现有代码：
+
+- `experiments/alw-dsh/transport/{run.py,dsh_agent.py,isolation.py,container/}`：通用做题命令的底。
+- `experiments/alw-dsh/route/launch.py`、`v0/`、`product/stage-image.sh`：DSH 产品适配。
+- `scenarios/alw/container/claude_guard.py`、`harness/`：Claude Code 产品适配。
+- `scenarios/alw/score.py` 的公开清单和私有目录处理、`invalid.py`、`common.py` 的清理逻辑。
+- `scenario.score_value`、`harness_repo.tree_hash`、`report.build`：`view` 和 `setup` 直接调用。
+
+`scenarios/alw/`、`experiments/alw-dsh/` 和它们的测试在新路径验证完之前原样保留。
+
+## 5. 实施顺序
+
+新分支 `feat/hb-product`，从 `hb-dsh-alw`（`974f8e6`）分出。每步一个提交；第一次推送前问用户。服务器上另开一份代码副本，**不碰正在进行的 DSH 开发的状态目录和场景目录**。
+
+| 步 | 内容 | 怎么算完成 |
+|---|---|---|
+| 0 | 把本设计存为 `docs/product-design.md` | 入库 |
+| 1 | `view` | 本机用桩场景的状态目录生成网页；服务器上对正在跑的 DSH 开发生成一次，状态目录无任何改动 |
+| 2 | 通用做题命令和 Claude Code、DSH 两个产品适配 | 本机测试通过（假 Harbor，真实的两段 socket 转接） |
+| 3 | 通用判卷、进环境、无效判定 | 本机测试通过 |
+| 4 | `project.toml`、`site.toml`、`doctor`、`new`、`setup`、`product install` | 本机由配置生成的场景目录能被核心加载 |
+| 5 | `tasks check` 和两份题集数据文件 | 本机测试通过 |
+| 6 | 服务器：ALW × DSH 走新路径 | 一道练习题的 `check` 全部走通；判卷分数与旧路径对同一份产物的分数相同 |
+| 7 | 服务器：ADB 验收 | `tasks check`、`check`、3 道题的 `baseline` 走通；统计为 ADB 新写的代码行数 |
+| 8 | 题库、内置考题、使用记录、查重 | 本机测试；用 ALW 备用的 14 道题建一组内置考题 |
+| 9 | “把 case 变成题目”的说明文档 | 用一个编造的小 case 走通 |
+| 之后 | Codex 产品适配；其余可机械转换的芯片基准 | 另行安排 |
+
+第 1 步先做，是因为它不依赖其余各步，而且 DSH 开发正在进行，马上用得上。
+
+### 5.1 谁来写代码（用户 2026-12-03 指定）
+
+具体开发派给本机 WSL 上 DSH 里的 `gpt-6.2-astra`；本会话负责写任务书、审查、测试、提交和向用户汇报。
+
+- **工作树**：`git worktree add <主仓库>/.worktrees/hb-product -b feat/hb-product 974f8e6`。DSH 只在这个工作树里写。
+- **怎么调用**：`dsh headless`，一次一个任务，后台运行，输出存日志。
+  - 无头模式的默认模型是 `deepseek-flash`。用 `--patch` 叠加一个小配置文件，内容取自网页模式现有配置里的两项：`codeyizhan` 提供方（含 `gpt-6.2-astra`）和默认模型（`gpt-6.2-astra`，推理强度 `high`）。文件只含密钥的环境变量名，不含密钥，放在本工作树未入库的 `var/dsh-dev/` 下。不改用户的 DSH 配置。
+  - 权限用 `--permission-mode workspace-write --approval-policy never`：只能写工作树。
+  - 修改意见用 `--session-id` 接着同一个会话发。
+- **先做一次连通测试**：让它回答一句话，从输出确认实际响应的模型是 `gpt-6.2-astra`。不通就停下来告诉用户，不换别的模型顶替。
+- **每步的任务书**包含：目标和完成标准、设计文档里对应的小节、要读的现有文件、不许动的东西（`scenarios/alw/`、`experiments/alw-dsh/`、核心的规则逻辑）、本机限制（只用标准库、不跑 Docker、不联网、`pytest` 单进程且只跑相关文件）、结束时要报告什么。
+- **每步收尾由本会话做**：读完整差异，自己重跑测试，通过后提交；不通过就把具体问题发回同一个 DSH 会话。DSH 不提交、不推送。
+- **内存**：同一时间只跑一个 DSH 任务（本机 7.8 GB）。
+- 第 0 步（存设计文档）由本会话直接做；第 1 步起派给 DSH。服务器上的第 6、7 步仍由用户转贴命令。
+
+## 6. 只能在服务器上确认的事（便宜的先做）
+
+1. ADB 的 50 个 `task.toml` 能否被 Harbor 读取，是否声明了交卷位置和判卷模式。Harbor 不读 `tasks/defaults.toml`，写在那里的字段会丢。
+2. 在 ADB 和 ALW 的题目镜像里，挂入的 node、`python3`、Claude Code 能否由题目指定的用户执行。musl 系统的镜像跑不了 glibc 的 node。
+3. `oracle` 和 `nop` 在两道 ADB 题上能否跑通，断网时镜像能否重建。
+4. ALW 原生判卷与 `alw verify` 对同一份产物的分数是否相同。
+5. 非 root 用户在断网容器里能否使用 Unix socket 和密钥文件。
+6. 多个 Harbor 进程同时构建同一个镜像是否冲突。
+7. Claude Code 直接启动后，模型出口记录到的请求参数是否与旧路径相同。
+8. 现有镜像里的 Claude Code 2.1.302 能否原样取出作为运行包。
+
+任何一项不成立都先停下来改设计，不绕过去。
+
+## 7. 验证
+
+- **本机**：主检出的 `.venv/bin/python`，`PYTHONPATH=src`，单进程 `pytest`，不跑 Docker。现有 295 项测试保持通过；新增 `tests/test_harbor_adapter.py`（由 `experiments/alw-dsh/transport/tests/test_transport.py` 移植）、`test_setup.py`、`test_tasks_check.py`、`test_view.py`、`test_project.py`。
+- **端到端（本机）**：用桩场景走 `new → setup → check → baseline → develop → view → deliver → exam → report`。
+- **服务器**：第 6、7 步和第 6 节的各项，命令由用户转贴，每段不超过 600 字节，只读查询和新目录里的运行，输出存文件。
+
+## 8. 这一版不做的
+
+- 网页服务、账号、任务排队。
+- 判卷器检查容器内部状态而没有交卷文件的题目。
+- 需要商业 EDA 工具或许可证服务器的题目（题目容器断网，办法未定）。
+- 只给汇总分数的第三个划分、开发工作区自动 git 提交（VeRO 的做法，等实际需要再加）。
+- 在模型出口强制固定设置（现在只记录并在无效判定里核对）。
+
+## 9. 要用户知道的两点
+
+- **ADB 的题目内容许可是 CC BY-NC 4.0（仅限非商业使用）**。内部研究验收可以用；把它作为对同事开放的内置题库之前要确认用途合规。
+- **ADB 的练习题和考题怎么划分要先定**，而且要在看到任何结果之前定。我会按电路族分组提一个方案交用户确认。
