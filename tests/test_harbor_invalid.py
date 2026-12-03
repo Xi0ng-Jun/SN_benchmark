@@ -1,0 +1,68 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from harness_builder.harbor.files import invalid
+from harness_builder.products.claude_code import launch
+
+
+@pytest.fixture
+def evidence():
+    rules = json.loads(Path(launch.__file__).with_name('product.json').read_bytes())['settings']
+    meta = dict(isolation_passed=True, agent_started=True, elapsed_seconds=4, model='unit',
+                settings=dict(reasoning_effort='high', max_output_tokens='100'))
+    params = dict(model='unit', output_config={'effort': 'high'}, max_tokens=100)
+    usage = dict(requests=2, wait_seconds=2, request_params=[dict(requests=2, params=params)])
+    return meta, usage, rules
+
+
+def test_exact_threshold_valid(evidence):
+    assert invalid.issue(*evidence, .5, False) is None
+
+
+@pytest.mark.parametrize('bad,reason', [('slow','wait'), ('none','no model'), ('second','effort'),
+                                       ('string','max_tokens'), ('count','accounting'), ('overflow','model')])
+def test_bad_evidence(evidence, bad, reason):
+    _, usage, _ = evidence
+    group, = usage['request_params']
+    if bad == 'slow':
+        usage['wait_seconds'] += .001
+    elif bad == 'none':
+        usage['requests'] = 0
+    elif bad == 'second':
+        group['requests'] -= 1
+        usage['request_params'].append(dict(requests=1, params=dict(group['params'], output_config={'effort': 'low'})))
+    elif bad == 'string':
+        group['params']['max_tokens'] = '100'
+    elif bad == 'count':
+        group['requests'] -= 1
+    else:
+        group['params'] = None
+    assert reason in invalid.issue(*evidence, .5, False)
+
+
+@pytest.mark.parametrize('failed', [None, 'isolation_passed', 'agent_started'])
+def test_model_free_skips_only_model_rules(evidence, failed):
+    meta, _, rules = evidence
+    if failed:
+        meta[failed] = False
+    assert bool(invalid.issue(meta, {}, rules, .5, True)) == bool(failed)
+
+
+@pytest.mark.parametrize('rc', [0, 10, 3])
+def test_taskset_check_exit_status(tmp_path, evidence, rc):
+    meta, usage, rules = evidence
+    shutil.copyfile(invalid.__file__, tmp_path / 'invalid.py')
+    (tmp_path / 'site.json').write_text(json.dumps(dict(gateway_wait_share_max=.5, invalid_script='check.py')))
+    (tmp_path / 'product.json').write_text(json.dumps(dict(settings=rules)))
+    (tmp_path / 'check.py').write_text(f'print("taskset result"); raise SystemExit({rc})')
+    run = tmp_path / 'run'; (run / 'out').mkdir(parents=True)
+    (run / 'out/meta.json').write_text(json.dumps(meta))
+    (run / 'usage.json').write_text(json.dumps(usage))
+    proc = subprocess.run([sys.executable, '-B', str(tmp_path / 'invalid.py')], env={'HB_RUN': str(run)},
+                          capture_output=True, timeout=5)
+    assert proc.returncode == rc and proc.stdout == b'taskset result\n'
